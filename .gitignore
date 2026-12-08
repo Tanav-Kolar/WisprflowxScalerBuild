@@ -31,3 +31,6 @@ dist/
 
 # Evals: private fixtures are never committed
 evals/fixtures/private/
+
+# Local spec checkpoints (not part of the repo)
+checkpoint-steer-docs/
