@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,17 +42,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Placeholder listening sheet: translucent bottom sheet over the current app.
+ * Translucent listening & guided-flow sheet over the current app.
  * Own task (see manifest), so finish() returns the user to the app they were in.
  */
 class ListenSheetActivity : ComponentActivity() {
     private var micGranted by mutableStateOf(false)
     private var micPermanentlyDenied by mutableStateOf(false)
+    private var flows by mutableStateOf<List<Flow>>(emptyList())
+
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micGranted = granted
         micPermanentlyDenied = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
@@ -59,7 +64,7 @@ class ListenSheetActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         micGranted = hasMicPermission()
-        if (!micGranted) askMic.launch(Manifest.permission.RECORD_AUDIO)
+        flows = FlowAssets.loadAll(this)
         setContent { MaterialTheme { Sheet() } }
     }
 
@@ -81,9 +86,14 @@ class ListenSheetActivity : ComponentActivity() {
         )
     }
 
+    private fun openAccessibilitySettings() {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
     @Composable
     private fun Sheet() {
         var comingSoon by remember { mutableStateOf(false) }
+        var showServiceOffWarning by remember { mutableStateOf(false) }
         val status = stringResource(
             when {
                 comingSoon -> R.string.sheet_coming_soon
@@ -112,11 +122,11 @@ class ListenSheetActivity : ComponentActivity() {
                 Column(
                     Modifier.navigationBarsPadding().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(status, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                     Box(
-                        Modifier.size(120.dp).clip(CircleShape)
+                        Modifier.size(112.dp).clip(CircleShape)
                             .background(Color(0xFFFFD600))
                             .border(3.dp, Color.Black, CircleShape)
                             .semantics { contentDescription = micDescription }
@@ -130,12 +140,80 @@ class ListenSheetActivity : ComponentActivity() {
                                 }
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Text("🎤", fontSize = 56.sp) }
+                    ) { Text("🎤", fontSize = 52.sp) }
                     if (!micGranted && micPermanentlyDenied) {
                         Button(onClick = ::openAppSettings) {
                             Text(stringResource(R.string.open_app_settings))
                         }
                     }
+
+                    if (flows.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.sheet_flows_heading),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        flows.forEach { flow ->
+                            Button(
+                                onClick = {
+                                    if (ShowhowService.startFlow(flow)) {
+                                        finish()
+                                    } else {
+                                        showServiceOffWarning = true
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.Black,
+                                    contentColor = Color.White,
+                                ),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(flow.title.hi, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                    Text(flow.title.en, fontSize = 14.sp, color = Color(0xFFFFF5C0))
+                                }
+                            }
+                        }
+                    }
+
+                    if (ShowhowService.isSessionActive) {
+                        Button(
+                            onClick = {
+                                ShowhowService.stopSession()
+                                finish()
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFFD600),
+                                contentColor = Color.Black,
+                            ),
+                        ) {
+                            Text(
+                                "${stringResource(R.string.overlay_stop_hi)} (${stringResource(R.string.overlay_stop_en)})",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    if (showServiceOffWarning || !ShowhowService.isConnected) {
+                        Text(
+                            stringResource(R.string.sheet_service_off_guidance, stringResource(R.string.app_name)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                        Button(onClick = ::openAccessibilitySettings) {
+                            Text(stringResource(R.string.open_accessibility_settings))
+                        }
+                    }
+
                     Text(
                         stringResource(R.string.sheet_tagline, stringResource(R.string.app_name)),
                         style = MaterialTheme.typography.bodyLarge,

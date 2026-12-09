@@ -58,5 +58,12 @@ class MainActivity : ComponentActivity() {
             )
             Text(stringResource(R.string.debug_dump_tree))
         }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(
+                checked = ShowhowService.logSanitized,
+                onCheckedChange = { ShowhowService.logSanitized = it },
+            )
+            Text(stringResource(R.string.debug_log_sanitized))
+        }
     }
 }

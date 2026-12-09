@@ -3,30 +3,69 @@ package app.showhow
 import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.showhow.sanitizer.SanitizeResult
+import app.showhow.sanitizer.Sanitizer
 
-/** Read-only: this service never performs actions or gestures on the user's behalf. */
+/** Read-only: this service never executes actions or gestures on the user's behalf. */
 class ShowhowService : AccessibilityService() {
     companion object {
+        private const val ENGINE_TAG = "SHOWHOW_ENGINE"
+        private const val SANITIZED_TAG = "SHOWHOW_SANITIZED"
+        private const val SETTLE_DELAY_MS = 150L
+        private const val START_DELAY_MS = 250L
+
         /** Live connection state of the service (true while bound and running). */
         var isConnected by mutableStateOf(false)
             private set
 
+        /** True while a guided flow session is currently active. */
+        var isSessionActive by mutableStateOf(false)
+            private set
+
         /** Debug-only screen-tree / click logcat toggle; kept in memory so it resets to off on restart. */
         var dumpTree by mutableStateOf(false)
+
+        /** Debug-only sanitized payload logcat toggle; kept in memory so it resets to off on restart. */
+        var logSanitized by mutableStateOf(false)
+
+        private var instance: ShowhowService? = null
+
+        /** Starts a guided flow session, stopping any previous one. Returns false if service is not connected. */
+        fun startFlow(flow: Flow): Boolean {
+            val service = instance ?: return false
+            service.beginSession(flow)
+            return true
+        }
+
+        fun stopSession() {
+            instance?.endSession()
+        }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val volumeDown = VolumePressCounter()
     private val buttonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
         override fun onClicked(controller: AccessibilityButtonController) = openSheet()
     }
 
+    private var overlay: Overlay? = null
+    private var engine: StepEngine? = null
+
+    private val settleRunnable = Runnable { onScreenSettled() }
+
     override fun onServiceConnected() {
+        instance = this
         isConnected = true
+        overlay = Overlay(context = this)
         accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
     }
 
@@ -41,26 +80,317 @@ class ShowhowService : AccessibilityService() {
         return false // never consume: the volume must still change
     }
 
-    // NEEDS CLARIFICATION: tap logging (SHOWHOW_CLICK) is gated by the same debug switch as the tree dump.
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!BuildConfig.DEBUG || !dumpTree) return
+        // Ignore events emitted by Showhow's own overlays or closing sheet (CHG-002).
+        if (event.packageName?.toString() == packageName) return
+
+        if (BuildConfig.DEBUG && dumpTree) {
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> TreeDump.tree(rootInActiveWindow)
+                AccessibilityEvent.TYPE_VIEW_CLICKED -> TreeDump.click(event)
+            }
+        }
+
+        val activeEngine = engine?.takeIf { it.isActive }
         when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> TreeDump.tree(rootInActiveWindow)
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> TreeDump.click(event)
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_SELECTED,
+            -> {
+                if (activeEngine != null) {
+                    val interaction = buildInteraction(event)
+                    val decision = activeEngine.onInteraction(interaction)
+                    if (decision is StepDecision.Done) {
+                        logDecision(decision, activeEngine.lastSnapshot)
+                        isSessionActive = false
+                        overlay?.showDoneAndAutoHide()
+                        engine = null
+                    }
+                }
+            }
+
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            -> {
+                if (activeEngine != null || (BuildConfig.DEBUG && logSanitized)) {
+                    scheduleSettle(SETTLE_DELAY_MS)
+                }
+            }
         }
     }
 
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
+        endSession()
+        instance = null
         isConnected = false
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        endSession()
+        instance = null
         isConnected = false
         accessibilityButtonController.unregisterAccessibilityButtonCallback(buttonCallback)
         super.onDestroy()
+    }
+
+    private fun beginSession(flow: Flow) {
+        endSession()
+        val homePkg = resolveHomePackage()
+        engine = StepEngine(flowId = flow.id, source = JsonFlowSource(flow, homePackage = homePkg))
+        isSessionActive = true
+        // Wait briefly for ListenSheetActivity.finish() to return focus to the app underneath.
+        scheduleSettle(START_DELAY_MS)
+    }
+
+    private fun resolveHomePackage(): String? {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val pkg = packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName
+        return pkg?.takeIf { it != "android" }
+    }
+
+    private fun endSession() {
+        mainHandler.removeCallbacks(settleRunnable)
+        engine?.stop()
+        engine = null
+        isSessionActive = false
+        overlay?.hideAll()
+    }
+
+    private fun scheduleSettle(delayMs: Long) {
+        mainHandler.removeCallbacks(settleRunnable)
+        mainHandler.postDelayed(settleRunnable, delayMs)
+    }
+
+    private fun onScreenSettled() {
+        val snapshot = SnapshotCapture.capture(rootInActiveWindow) ?: return
+        // Never snapshot Showhow's own window (CHG-002).
+        if (snapshot.packageName == packageName) return
+
+        if (BuildConfig.DEBUG && logSanitized) {
+            when (val res = Sanitizer.sanitize(snapshot)) {
+                is SanitizeResult.Ok -> Log.d(SANITIZED_TAG, Sanitizer.toJson(res.payload))
+                is SanitizeResult.Blocked -> Log.d(SANITIZED_TAG, "BLOCKED: ${res.reason} (${snapshot.packageName})")
+            }
+        }
+
+        val activeEngine = engine?.takeIf { it.isActive } ?: return
+        val decision = activeEngine.onSnapshot(snapshot)
+        logDecision(decision, snapshot)
+        renderDecision(decision, snapshot)
+    }
+
+    private fun renderDecision(decision: StepDecision, snapshot: ScreenSnapshot) {
+        val ov = overlay ?: return
+        val appName = getString(R.string.app_name)
+        when (decision) {
+            is StepDecision.Show -> {
+                val target = snapshot.elementById(decision.targetElementId)
+                if (target != null && isMeaningfullyVisible(target.bounds)) {
+                    ov.showRingAndHint(target.bounds, decision.hint)
+                } else {
+                    val canScroll = snapshot.elements.any { it.scrollable && it.visible }
+                    if (canScroll) {
+                        val (hi, en) = scrollHintFor(snapshot, clippedTarget = target?.bounds)
+                        ov.showMessage(hi = hi, en = en)
+                    } else {
+                        ov.showMessage(
+                            hi = getString(R.string.overlay_not_found_hi),
+                            en = getString(R.string.overlay_not_found_en),
+                        )
+                    }
+                }
+            }
+
+            is StepDecision.NotFound -> {
+                val hi: String
+                val en: String
+                if (decision.hint != null) {
+                    hi = decision.hint.hi
+                    en = decision.hint.en
+                } else if (decision.canScroll) {
+                    val pair = scrollHintFor(snapshot, clippedTarget = null)
+                    hi = pair.first
+                    en = pair.second
+                } else {
+                    hi = getString(R.string.overlay_not_found_hi)
+                    en = getString(R.string.overlay_not_found_en)
+                }
+                ov.showMessage(hi = hi, en = en)
+            }
+
+            is StepDecision.OffPath -> {
+                val offPathHint = Hint(
+                    hi = getString(R.string.overlay_off_path_hi),
+                    en = getString(R.string.overlay_off_path_en),
+                )
+                val backBounds = findSystemBackBounds()
+                if (backBounds != null && !backBounds.isEmpty) {
+                    ov.showRingAndHint(backBounds, offPathHint)
+                } else {
+                    ov.showMessage(hi = offPathHint.hi, en = offPathHint.en)
+                }
+            }
+
+            is StepDecision.Blocked -> {
+                ov.showMessage(
+                    hi = getString(R.string.overlay_blocked_hi, appName),
+                    en = getString(R.string.overlay_blocked_en, appName),
+                )
+            }
+
+            is StepDecision.Done -> {
+                engine = null
+                isSessionActive = false
+                ov.showDoneAndAutoHide()
+            }
+        }
+    }
+
+    private fun buildInteraction(event: AccessibilityEvent): UiInteraction {
+        val kind = if (event.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED) {
+            InteractionKind.SELECT
+        } else {
+            InteractionKind.CLICK
+        }
+        val source = event.source
+        if (source != null) {
+            val rect = Rect()
+            return try {
+                source.getBoundsInScreen(rect)
+                val isPwd = source.isPassword
+                UiInteraction(
+                    kind = kind,
+                    className = source.className?.toString().orEmpty(),
+                    viewId = source.viewIdResourceName,
+                    text = if (isPwd) null else source.text?.toString(),
+                    desc = if (isPwd) null else source.contentDescription?.toString(),
+                    bounds = Rect4(rect.left, rect.top, rect.right, rect.bottom),
+                )
+            } finally {
+                @Suppress("DEPRECATION")
+                source.recycle()
+            }
+        }
+        val isPwd = event.isPassword
+        return UiInteraction(
+            kind = kind,
+            className = event.className?.toString().orEmpty(),
+            viewId = null,
+            text = if (isPwd) null else event.text?.firstOrNull()?.toString(),
+            desc = if (isPwd) null else event.contentDescription?.toString(),
+            bounds = Rect4(0, 0, 0, 0),
+        )
+    }
+
+    /** Debug-only engine telemetry: logs decision type, stepId, target class & viewId — never raw text. */
+    private fun logDecision(decision: StepDecision, snapshot: ScreenSnapshot?) {
+        if (!BuildConfig.DEBUG) return
+        val msg = when (decision) {
+            is StepDecision.Show -> {
+                val el = snapshot?.elementById(decision.targetElementId)
+                "Show step=${decision.stepId} isLast=${decision.isLast} class=${el?.className} viewId=${el?.viewId}"
+            }
+            is StepDecision.NotFound -> "NotFound step=${decision.stepId} canScroll=${decision.canScroll}"
+            StepDecision.OffPath -> "OffPath pkg=${snapshot?.packageName}"
+            StepDecision.Blocked -> "Blocked pkg=${snapshot?.packageName}"
+            StepDecision.Done -> "Done"
+        }
+        Log.d(ENGINE_TAG, msg)
+    }
+
+    /**
+     * Rejects sliver elements barely peeking behind the status bar or 3-button navigation bar (CHG-009),
+     * so Showhow prompts the user to scroll down instead of ringing an untappable edge strip.
+     */
+    private fun isMeaningfullyVisible(bounds: Rect4): Boolean {
+        if (bounds.isEmpty) return false
+        val dm = resources.displayMetrics
+        val minTappablePx = (48f * dm.density).toInt()
+        val navBarReservePx = (56f * dm.density).toInt()
+        val statusBarReservePx = (24f * dm.density).toInt()
+        val usableTop = statusBarReservePx
+        val usableBottom = (dm.heightPixels - navBarReservePx).coerceAtLeast(usableTop + minTappablePx)
+        val visibleTop = bounds.top.coerceAtLeast(usableTop)
+        val visibleBottom = bounds.bottom.coerceAtMost(usableBottom)
+        return (visibleBottom - visibleTop) >= minTappablePx
+    }
+
+    /**
+     * Locates the system navigation bar's Back button (works on both left-back Pixel and right-back Samsung)
+     * via read-only window inspection, recycling every node immediately. Returns null in gesture navigation.
+     */
+    private fun findSystemBackBounds(): Rect4? {
+        val allWindows = try {
+            windows
+        } catch (_: Exception) {
+            return null
+        }
+        val rect = Rect()
+        for (window in allWindows) {
+            if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) continue
+            val root = window.root ?: continue
+            try {
+                val found = findBackNodeBounds(root, rect, depth = 0)
+                if (found != null) return found
+            } finally {
+                @Suppress("DEPRECATION")
+                root.recycle()
+            }
+        }
+        return null
+    }
+
+    private fun findBackNodeBounds(
+        node: android.view.accessibility.AccessibilityNodeInfo,
+        rect: Rect,
+        depth: Int,
+    ): Rect4? {
+        if (depth >= 12) return null
+        val viewId = node.viewIdResourceName.orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val isBack = viewId.endsWith(":id/back") ||
+            desc.equals("Back", ignoreCase = true) ||
+            desc == "वापस जाएँ"
+        if (isBack && node.isVisibleToUser) {
+            node.getBoundsInScreen(rect)
+            val r = Rect4(rect.left, rect.top, rect.right, rect.bottom)
+            if (!r.isEmpty) return r
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                val found = findBackNodeBounds(child, rect, depth + 1)
+                if (found != null) return found
+            } finally {
+                @Suppress("DEPRECATION")
+                child.recycle()
+            }
+        }
+        return null
+    }
+
+    private fun scrollHintFor(snapshot: ScreenSnapshot, clippedTarget: Rect4?): Pair<String, String> {
+        val dm = resources.displayMetrics
+        if (clippedTarget != null && !clippedTarget.isEmpty) {
+            val midY = (clippedTarget.top + clippedTarget.bottom) / 2
+            return if (midY < dm.heightPixels / 2) {
+                getString(R.string.overlay_scroll_up_hi) to getString(R.string.overlay_scroll_up_en)
+            } else {
+                getString(R.string.overlay_scroll_hi) to getString(R.string.overlay_scroll_en)
+            }
+        }
+        val canDown = snapshot.elements.any { it.scrollable && it.visible && it.canScrollForward }
+        val canUp = snapshot.elements.any { it.scrollable && it.visible && it.canScrollBackward }
+        return when {
+            canUp && !canDown -> getString(R.string.overlay_scroll_up_hi) to getString(R.string.overlay_scroll_up_en)
+            canUp && canDown -> getString(R.string.overlay_scroll_both_hi) to getString(R.string.overlay_scroll_both_en)
+            else -> getString(R.string.overlay_scroll_hi) to getString(R.string.overlay_scroll_en)
+        }
     }
 
     private fun openSheet() {
