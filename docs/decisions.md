@@ -17,7 +17,7 @@ This document records every major/pivotal decision made across security, privacy
 ## DEC-002 — Use `TYPE_ACCESSIBILITY_OVERLAY` Instead of `SYSTEM_ALERT_WINDOW`
 - **Date:** 2026-12-09
 - **Category:** Security / Accessibility / User Flow
-- **Decision:** Draw the floating help button (and future step highlights) using `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` instead of requesting the `SYSTEM_ALERT_WINDOW` ("Draw over other apps") permission.
+- **Decision:** Draw any in-app overlays (future step highlights in Spec 02+) using `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` instead of requesting the `SYSTEM_ALERT_WINDOW` ("Draw over other apps") permission. *(Note: the floating help button itself was later moved to Android's native Accessibility button in DEC-011.)*
 - **Why:** Older and first-time users already have to navigate Android's Accessibility settings (and Restricted Settings on Android 13+). Requiring a second special permission increases drop-off and expands the app's permission footprint unnecessarily.
 - **Jury Talking Point:** "We avoid asking for the 'Draw over other apps' permission entirely by using `TYPE_ACCESSIBILITY_OVERLAY`, which cuts onboarding friction in half while staying within Android's accessibility security model."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/Bubble.kt` (`TYPE_ACCESSIBILITY_OVERLAY`), `.github/workflows/ci.yml` (blocks `SYSTEM_ALERT_WINDOW`).
@@ -30,9 +30,10 @@ This document records every major/pivotal decision made across security, privacy
 - **Jury Talking Point:** "The only thing Showhow ever writes to disk is where you dragged the help button. Backups are disabled, and nothing about your screen is ever stored."
 - **Implementation Anchor:** `android/app/src/main/AndroidManifest.xml` (`allowBackup="false"`), `android/app/src/main/java/app/showhow/Prefs.kt`, `.github/workflows/ci.yml` (blocks `INTERNET` for Spec 00).
 
-## DEC-004 — Multi-Modal Accessible Entry Points (Non-Destructive Shortcuts)
+## DEC-004 — Multi-Modal Accessible Entry Points (Non-Destructive Shortcuts) *(Superseded by DEC-011)*
 - **Date:** 2026-12-09
 - **Category:** Accessibility / User Flow
+- **Status:** Superseded by DEC-011 (removed custom 72dp floating bubble to avoid two competing floating icons on screen).
 - **Decision:** Provide three ways to open the listening sheet from any app: (1) a 72dp high-contrast yellow/black `"मदद"` floating bubble that snaps to screen edges and hides on long-press, (2) Volume Down pressed 3× within 1.2s without consuming the key event, and (3) the system Accessibility button/shortcut. Both Volume Down ×3 and the system Accessibility button also re-show the bubble if hidden.
 - **Why:** Older users have varying motor and visual needs: 72dp exceeds the 48dp accessibility minimum for easier tapping; high-contrast yellow/black stands out on any app; and not consuming Volume Down guarantees normal phone volume control still works. Re-showing the bubble from either shortcut prevents users from permanently "losing" the button after an accidental long-press.
 - **Jury Talking Point:** "Every entry point is designed for older and first-time users — a 72dp high-contrast 'मदद' button, plus non-destructive hardware and system shortcuts that always recover the button if it was accidentally hidden."
@@ -85,3 +86,11 @@ This document records every major/pivotal decision made across security, privacy
 - **Why:** Real phone captures inevitably contain personal contacts, phone numbers, and messages. Separating private raw captures from sanitized fixtures prevents accidental PII leaks in an open-source repo.
 - **Jury Talking Point:** "Our evaluation harness separates raw phone captures from committed benchmarks — unsanitized fixtures live in a gitignored private directory so real user data never enters git history."
 - **Implementation Anchor:** `.gitignore`, `evals/README.md`.
+
+## DEC-011 — Native Accessibility Button Only (Remove Custom Floating Bubble & Zero On-Device Storage)
+- **Date:** 2026-12-09
+- **Category:** Accessibility / User Flow / Data Storage
+- **Decision:** Remove the custom 72dp yellow floating `Bubble` overlay (and `Prefs.kt`), keeping only two entry points: (1) Android's native Accessibility button/shortcut branded with our custom high-contrast yellow/black microphone adaptive icon (`@mipmap/ic_launcher`), and (2) Volume Down pressed 3× within 1.2s (non-consuming). Instruct users during setup to enable both `Use Showhow` and `Showhow shortcut` (and optionally set Android's Accessibility button size to Large).
+- **Why:** Showing both a custom 72dp floating bubble and Android's native accessibility floating button creates visual clutter and confusion for older users. Relying on Android's native shortcut gives one unmistakable floating icon, eliminates ~190 lines of custom `WindowManager` overlay/drag/rotation code, avoids OEM overlay glitches, and removes the last `SharedPreferences` file so the app now stores **zero bytes** on disk. Tradeoff accepted: setup requires toggling both `Use Showhow` and `Showhow shortcut`, and Android controls the button's outer size (mitigated by filling the adaptive-icon safe zone and documenting Android's built-in "Large" button setting).
+- **Jury Talking Point:** "Instead of cluttering an older user's screen with yet another floating widget, Showhow uses Android's own native Accessibility button with our custom high-contrast icon — zero duplicate buttons, zero overlay hacks, and literally zero bytes stored on disk."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/ShowhowService.kt`, `android/app/src/main/res/drawable/ic_launcher_foreground.xml`, `ic_launcher_background.xml`, `android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`, `AndroidManifest.xml`, `MainActivity.kt`, `strings.xml`.

@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- app_name and service_description are generated from app/build.gradle.kts -->
-    <string name="bubble_label">मदद</string>
-    <string name="bubble_hidden_message">Help button hidden. Press the Volume Down key 3 times quickly to bring it back.</string>
     <string name="sheet_status_ready">Tap the mic and say what you need help with.</string>
     <string name="sheet_status_need_permission">Microphone permission is needed.</string>
     <string name="open_app_settings">Open App settings</string>
@@ -12,6 +10,7 @@
     <string name="status_on">Service is on</string>
     <string name="status_off">Service is off</string>
     <string name="open_accessibility_settings">Open Accessibility settings</string>
+    <string name="setup_both_toggles_note">In Accessibility settings, turn on both "%1$s" and "%1$s shortcut" to show the floating help button (you can also set Accessibility button size to Large in Android settings).</string>
     <string name="restricted_settings_note">On Android 13+, if the toggle is greyed out, go to App info → ⋮ → Allow restricted settings.</string>
     <string name="debug_section">Debug</string>
     <string name="debug_dump_tree">Dump screen tree to logcat</string>

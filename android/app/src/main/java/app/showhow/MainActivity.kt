@@ -39,6 +39,10 @@ class MainActivity : ComponentActivity() {
             Button(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                 Text(stringResource(R.string.open_accessibility_settings))
             }
+            Text(
+                stringResource(R.string.setup_both_toggles_note, stringResource(R.string.app_name)),
+                style = MaterialTheme.typography.bodyMedium,
+            )
             Text(stringResource(R.string.restricted_settings_note), style = MaterialTheme.typography.bodyMedium)
             if (BuildConfig.DEBUG) DebugSection()
         }
