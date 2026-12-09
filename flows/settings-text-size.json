@@ -1,0 +1,102 @@
+{
+  "id": "settings-text-size",
+  "version": 1,
+  "title": {
+    "hi": "अक्षर बड़े करें",
+    "en": "Make text bigger"
+  },
+  "triggers": {
+    "hi": ["अक्षर बड़े करो", "फ़ॉन्ट बड़ा करो"],
+    "en": ["bigger text", "font size"]
+  },
+  "recordedOn": {
+    "device": "Pixel 9a",
+    "android": "16",
+    "locale": "en-IN"
+  },
+  "steps": [
+    {
+      "id": "open-settings",
+      "screen": { "package": "*" },
+      "target": {
+        "textAny": ["Settings", "सेटिंग्स"],
+        "descAny": ["Settings", "सेटिंग्स"]
+      },
+      "hint": {
+        "hi": "Settings ऐप खोलिए",
+        "en": "Open the Settings app"
+      },
+      "notFoundHint": {
+        "hi": "नीचे से उंगली ऊपर खिसकाइए और Settings (⚙️) खोलिए",
+        "en": "Slide your finger up from the bottom, then open Settings (⚙️)"
+      }
+    },
+    {
+      "id": "open-display",
+      "screen": { "package": "com.android.settings" },
+      "target": {
+        "textAny": [
+          "Display and touch",
+          "Display & touch",
+          "Display",
+          "Display & brightness",
+          "डिस्प्ले",
+          "डिस्प्ले और टच",
+          "डिस्प्ले और चमक"
+        ]
+      },
+      "hint": {
+        "hi": "Display पर टैप कीजिए",
+        "en": "Tap Display"
+      }
+    },
+    {
+      "id": "open-text-size",
+      "screen": { "package": "com.android.settings" },
+      "target": {
+        "textAny": [
+          "Display size and text",
+          "Font size",
+          "Font size and style",
+          "Text size",
+          "डिस्प्ले का आकार और टेक्स्ट",
+          "फ़ॉन्ट का आकार",
+          "फ़ॉन्ट आकार और शैली"
+        ]
+      },
+      "hint": {
+        "hi": "Display size and text / Font size खोलिए",
+        "en": "Tap Display size and text or Font size"
+      }
+    },
+    {
+      "id": "adjust-font-size",
+      "screen": {
+        "package": "com.android.settings",
+        "anchor": {
+          "textAny": ["Preview", "Font size", "प्रीव्यू", "फ़ॉन्ट का आकार"]
+        }
+      },
+      "target": {
+        "textAny": [
+          "Make larger",
+          "Larger",
+          "Increase font size",
+          "बड़ा करें"
+        ],
+        "descAny": [
+          "Increase font size",
+          "Make larger",
+          "Larger",
+          "Font size",
+          "फ़ॉन्ट का आकार बढ़ाएँ"
+        ]
+      },
+      "hint": {
+        "hi": "अक्षर बड़े करने के लिए + बटन दबाइए",
+        "en": "Tap the + button to make text bigger"
+      },
+      "completeOn": "interaction"
+    }
+  ]
+}
