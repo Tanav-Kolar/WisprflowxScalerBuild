@@ -3,8 +3,8 @@
 ## Core Product & Safety Boundaries (Non-Negotiable)
 
 1. **Read-only assistance only**: Showhow guides the user visually and by voice; it **never** taps, types, scrolls, or submits on the user's behalf. Never introduce `performAction`, `dispatchGesture`, or automated input injection.
-2. **Overlay model**: Draw all overlays (floating button, highlights) via `TYPE_ACCESSIBILITY_OVERLAY`. Never request `SYSTEM_ALERT_WINDOW`.
-3. **Data minimization & privacy**: Store nothing about the user or their screen except minimal UI state (currently only the bubble position). Never write raw screen trees or unsanitized user data to disk. Never commit unsanitized fixtures (`evals/fixtures/private/`).
+2. **Overlay model**: Draw any in-app overlays (e.g., step highlights) via `TYPE_ACCESSIBILITY_OVERLAY`. Never request `SYSTEM_ALERT_WINDOW`.
+3. **Data minimization & privacy**: Store nothing about the user or their screen on disk (currently zero bytes persisted; `allowBackup="false"`). Never write raw screen trees or unsanitized user data to disk. Never commit unsanitized fixtures (`evals/fixtures/private/`).
 4. **Release silence**: Debug-only logging (`SHOWHOW_TREE`, `SHOWHOW_CLICK`) must never run in release builds, must mask sensitive fields (`isPassword` text and `contentDescription`), and must default to off on every app start.
 5. **Single-source branding**: Keep the product name in `appName` in `android/app/build.gradle.kts` — do not hardcode `"Showhow"` across UI code.
 

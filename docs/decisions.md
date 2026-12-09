@@ -17,18 +17,20 @@ This document records every major/pivotal decision made across security, privacy
 ## DEC-002 — Use `TYPE_ACCESSIBILITY_OVERLAY` Instead of `SYSTEM_ALERT_WINDOW`
 - **Date:** 2026-12-09
 - **Category:** Security / Accessibility / User Flow
-- **Decision:** Draw any in-app overlays (future step highlights in Spec 02+) using `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` instead of requesting the `SYSTEM_ALERT_WINDOW` ("Draw over other apps") permission. *(Note: the floating help button itself was later moved to Android's native Accessibility button in DEC-011.)*
+- **Status:** Active (`Overlay.kt` in Spec 01; floating help button moved to native Accessibility button in DEC-011).
+- **Decision:** Draw any in-app overlays (step highlight ring, hint card, and control pill) using `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` instead of requesting the `SYSTEM_ALERT_WINDOW` ("Draw over other apps") permission.
 - **Why:** Older and first-time users already have to navigate Android's Accessibility settings (and Restricted Settings on Android 13+). Requiring a second special permission increases drop-off and expands the app's permission footprint unnecessarily.
 - **Jury Talking Point:** "We avoid asking for the 'Draw over other apps' permission entirely by using `TYPE_ACCESSIBILITY_OVERLAY`, which cuts onboarding friction in half while staying within Android's accessibility security model."
-- **Implementation Anchor:** `android/app/src/main/java/app/showhow/Bubble.kt` (`TYPE_ACCESSIBILITY_OVERLAY`), `.github/workflows/ci.yml` (blocks `SYSTEM_ALERT_WINDOW`).
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/Overlay.kt`, `.github/workflows/ci.yml` (blocks `SYSTEM_ALERT_WINDOW`).
 
-## DEC-003 — Strict Data Minimization & No Cloud/ADB Backup
+## DEC-003 — Strict Data Minimization & No Cloud/ADB Backup *(Strengthened by DEC-011)*
 - **Date:** 2026-12-09
 - **Category:** Privacy / Data Storage
+- **Status:** Partially superseded / strengthened by DEC-011 (`Prefs.kt` and bubble-position persistence were removed — Showhow now stores zero bytes on disk).
 - **Decision:** Set `android:allowBackup="false"` in the manifest, make zero network calls in the skeleton (enforced in CI), and persist **only** the floating bubble's side and Y-coordinate on disk. No screen content, user profile, or debug flags are stored on disk.
 - **Why:** An accessibility app sees sensitive personal and financial screens. Minimizing stored state and disabling automatic backup ensures nothing sensitive can leak via ADB backup or Google Drive cloud backup.
-- **Jury Talking Point:** "The only thing Showhow ever writes to disk is where you dragged the help button. Backups are disabled, and nothing about your screen is ever stored."
-- **Implementation Anchor:** `android/app/src/main/AndroidManifest.xml` (`allowBackup="false"`), `android/app/src/main/java/app/showhow/Prefs.kt`, `.github/workflows/ci.yml` (blocks `INTERNET` for Spec 00).
+- **Jury Talking Point:** "Showhow disables cloud/ADB backups and stores zero user or screen data on disk — after DEC-011 removed the custom bubble, it literally writes nothing to disk at all."
+- **Implementation Anchor:** `android/app/src/main/AndroidManifest.xml` (`allowBackup="false"`), `.github/workflows/ci.yml` (blocks `INTERNET` for Spec 00). *(Originally also anchored in `Prefs.kt`, removed in DEC-011.)*
 
 ## DEC-004 — Multi-Modal Accessible Entry Points (Non-Destructive Shortcuts) *(Superseded by DEC-011)*
 - **Date:** 2026-12-09
@@ -94,3 +96,76 @@ This document records every major/pivotal decision made across security, privacy
 - **Why:** Showing both a custom 72dp floating bubble and Android's native accessibility floating button creates visual clutter and confusion for older users. Relying on Android's native shortcut gives one unmistakable floating icon, eliminates ~190 lines of custom `WindowManager` overlay/drag/rotation code, avoids OEM overlay glitches, and removes the last `SharedPreferences` file so the app now stores **zero bytes** on disk. Tradeoff accepted: setup requires toggling both `Use Showhow` and `Showhow shortcut`, and Android controls the button's outer size (mitigated by filling the adaptive-icon safe zone and documenting Android's built-in "Large" button setting).
 - **Jury Talking Point:** "Instead of cluttering an older user's screen with yet another floating widget, Showhow uses Android's own native Accessibility button with our custom high-contrast icon — zero duplicate buttons, zero overlay hacks, and literally zero bytes stored on disk."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/ShowhowService.kt`, `android/app/src/main/res/drawable/ic_launcher_foreground.xml`, `ic_launcher_background.xml`, `android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`, `AndroidManifest.xml`, `MainActivity.kt`, `strings.xml`.
+
+## DEC-012 — Two-Window Overlay (Non-Touchable Guide + Touchable Control Pill) with Origin Calibration *(Superseded by DEC-020)*
+- **Date:** 2026-12-09
+- **Category:** Accessibility / User Flow
+- **Status:** Superseded by DEC-020 (removed floating touchable Stop/Done pill to eliminate screen clutter; kept single non-touchable guide window with origin calibration).
+- **Decision:** Render guidance using two separate `TYPE_ACCESSIBILITY_OVERLAY` plain-View windows: (1) a full-screen, non-touchable (`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`) Guide window for the pulsing yellow/black ring and hint card, which subtracts `getLocationOnScreen` from every `Rect4` so coordinates align pixel-exactly across OEM notches/status bars, and (2) a small touchable (`FLAG_NOT_FOCUSABLE`) Control Pill (≥56 dp tall) with **रोकें (Stop)** and, on the last step, **हो गया (Done)**, automatically moving to the top edge when the ring is in the bottom third.
+- **Why:** A single touchable full-screen window would intercept taps meant for the app underneath, violating Showhow's core rule that the user always taps the real UI. Splitting into a pass-through guide window and a tiny docked control pill guarantees zero tap interception while keeping Stop/Done always reachable. Subtracting `getLocationOnScreen` prevents OEM status-bar/cutout offsets from misaligning the ring (CHG-004).
+- **Jury Talking Point:** "Our highlight overlay is physically incapable of blocking or intercepting a single tap — the ring lives in a non-touchable pass-through window, while only a small Stop button is touchable and automatically dodges out of the way of the target."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/Overlay.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt`.
+
+## DEC-013 — Plain-Kotlin `ScreenSnapshot` as the Only Screen Model (with Self-Package Filtering)
+- **Date:** 2026-12-09
+- **Category:** Architecture / Privacy & Masking
+- **Decision:** On each settled screen (150 ms debounce), `ShowhowService` copies `rootInActiveWindow` into an immutable, plain-Kotlin `ScreenSnapshot` (using `Rect4`, depth cap 50, element cap 600, nulling `text`/`desc` on `password == true` nodes at copy time) and immediately recycles all `AccessibilityNodeInfo` objects. Events and windows belonging to `app.showhow` are ignored.
+- **Why:** Holding `AccessibilityNodeInfo` across events leaks native memory and ties all logic to Android APIs. Copying into a pure-Kotlin snapshot strips password content at the earliest possible boundary, prevents overlay/sheet self-event feedback loops (CHG-002), and allows the matcher, step engine, and sanitizer to run in fast JVM unit tests with zero Android mocking.
+- **Jury Talking Point:** "Raw Android accessibility nodes never leave our service — they're immediately copied into a plain in-memory snapshot with passwords stripped at copy time, which lets us run comprehensive privacy and navigation tests on the JVM in milliseconds."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/ScreenSnapshot.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt`.
+
+## DEC-014 — Clean `StepSource` Seam for Tier-1 Flows and Tier-2 AI Planner
+- **Date:** 2026-12-09
+- **Category:** Architecture
+- **Decision:** Decouple step execution (`StepEngine`) from step decisioning via a pure-Kotlin `StepSource` interface returning a sealed `StepDecision` (`Show`, `NotFound`, `OffPath`, `Blocked`, `Done`) and accepting pure-Kotlin `UiInteraction` events for `completeOn: "interaction"`. `JsonFlowSource` (tier 1) is the sole implementation in Spec 01.
+- **Why:** Keeping the engine agnostic to whether decisions come from local JSON flows (tier 1) or a remote AI planner (tier 2, Spec 02) ensures we can add AI guidance later with zero changes to `StepEngine` or `Overlay`. Using `UiInteraction` also avoids false completion on background `TYPE_WINDOW_CONTENT_CHANGED` redraws (CHG-003).
+- **Jury Talking Point:** "Our step engine doesn't know or care whether the next step comes from a verified offline JSON flow or an AI planner — both plug into the exact same pure-Kotlin `StepSource` interface."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/StepSource.kt`, `android/app/src/main/java/app/showhow/StepEngine.kt`, `android/app/src/main/java/app/showhow/JsonFlowSource.kt`.
+
+## DEC-015 — Stateless Re-Sync as Navigation and Recovery (with Package-Transition Guard)
+- **Date:** 2026-12-09
+- **Category:** Architecture / User Flow
+- **Decision:** Drive flow progression and wrong-tap recovery purely by re-syncing each settled `ScreenSnapshot` against the flow (checking blocked apps → forward steps → wildcard-to-concrete package transition → current step → backward steps → off-path → not-found), always gating candidates on `screen.package` and optional `screen.anchor`.
+- **Why:** Tap-by-tap state machines break immediately when an older user skips a step, presses Back, or gets interrupted by a notification. Re-syncing against what is actually on screen handles forward skips, Back navigation, and recovery with one simple, deterministic algorithm. Advancing automatically when entering a concrete package from a `"*"` launcher step prevents the `"Settings"` toolbar header from trapping step 0 (CHG-001).
+- **Jury Talking Point:** "Instead of a brittle tap-by-tap state machine, Showhow re-syncs to whatever screen is actually in front of the user — so skipping ahead, pressing Back, or taking a wrong turn all recover automatically."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/JsonFlowSource.kt`, `android/app/src/main/java/app/showhow/StepEngine.kt`.
+
+## DEC-016 — On-Device Sanitizer Rules & Accepted Name-Detection Limitation
+- **Date:** 2026-12-09
+- **Category:** Privacy & Masking / Security
+- **Decision:** Implement an on-device `Sanitizer` (not yet connected to any network in Spec 01) that: (1) rejects blocklisted apps, (2) keeps only visible clickable elements, (3) drops password nodes and clickable containers wrapping password nodes, (4) sorts in reading order for deterministic numbering, (5) replaces scrollable-item labels in personal-content apps with `<ITEM_1>..`, (6) masks emails/UPI handles (`\S+@\S+`), URLs, `+91` phones, and 4+ digit runs, (7) replaces labels >40 chars with `<TEXT_n>`, (8) maps class names to generic roles, and (9) keeps `localMap` (`n -> UiElement.id`) strictly on-device.
+- **Why:** Prepares a privacy-by-design contract before any tier-2 cloud planner is introduced, including India-specific UPI handles (CHG-005). **Accepted limitation:** rule-based name detection cannot reliably spot a person's name displayed outside known personal-content apps (e.g., a contact name shown in a non-messaging app); we intentionally avoid on-device NLP complexity here and document this gap transparently.
+- **Jury Talking Point:** "Before a single byte ever touches a cloud model in future milestones, our on-device sanitizer strips passwords, blocks banking apps, masks Indian phone numbers and UPI IDs, and replaces personal chat/contact lists with anonymous placeholders — verified by an automated PII leak test in CI."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/sanitizer/Sanitizer.kt`, `android/app/src/main/java/app/showhow/sanitizer/AppLists.kt`, `android/app/src/test/java/app/showhow/SanitizerTest.kt`.
+
+## DEC-017 — Blocked Apps Receive Zero Guidance (Not Just Zero Cloud)
+- **Date:** 2026-12-09
+- **Category:** Security / Privacy & Masking
+- **Decision:** Share one `BLOCKED_PACKAGES` constant set (UPI/banking/wallets, password managers, system package installer) between both the `Sanitizer` and `StepEngine`. Whenever a blocked app is in the foreground, Showhow shows only the blocked notice (`"इस ऐप में Showhow मदद नहीं करता"`) and draws no ring.
+- **Why:** Even offline tier-1 guidance should never overlay rings inside banking, UPI, or system-installer screens (tapjacking/social-engineering hygiene and user peace of mind). Package IDs are verified rather than guessed.
+- **Jury Talking Point:** "Showhow doesn't just keep banking and UPI apps off the cloud — it refuses to guide or overlay rings inside them at all, sharing a single blocklist across both the offline engine and the sanitizer."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/sanitizer/AppLists.kt`, `android/app/src/main/java/app/showhow/JsonFlowSource.kt`.
+
+## DEC-018 — `kotlinx-serialization-json` Dependency Exception
+- **Date:** 2026-12-09
+- **Category:** Architecture
+- **Decision:** Add `org.jetbrains.kotlinx:kotlinx-serialization-json` (and the official Kotlin serialization compiler plugin) as the sole new Android dependency in Spec 01.
+- **Why:** Android's built-in `org.json` is stubbed out in standard JVM unit tests (`testDebugUnitTest`). `kotlinx-serialization-json` is an official JetBrains Kotlin library with zero reflection overhead, type-safe flow parsing, and full JVM testability for both flow JSON and `SanitizedScreen` serialization.
+- **Jury Talking Point:** "We kept our dependency footprint minimal, adding only JetBrains' official `kotlinx-serialization-json` so both our JSON flows and sanitizer leak tests run natively on the JVM."
+- **Implementation Anchor:** `android/gradle/libs.versions.toml`, `android/app/build.gradle.kts`.
+
+## DEC-019 — Read-Only `flagRetrieveInteractiveWindows` to Ring the System Back Button on `OffPath`
+- **Date:** 2026-12-09
+- **Category:** Accessibility / User Flow
+- **Decision:** Add the read-only `flagRetrieveInteractiveWindows` flag to `accessibility_service_config.xml` and `<queries>` for `CATEGORY_HOME` in `AndroidManifest.xml` so `ShowhowService` can (1) accurately resolve the device's default launcher on Android 11+ and (2) locate the system navigation bar's real Back button (`:id/back`) on `StepDecision.OffPath` and highlight it visually.
+- **Why:** Real-device testing on Pixel 9a showed that telling an older user *"Press Back"* without pointing to the Back button still leaves them stuck, and hardcoding bottom-left coordinates breaks on Samsung (right-hand Back) and gesture navigation. `flagRetrieveInteractiveWindows` is strictly read-only (no gestures, no screenshots, no new permissions).
+- **Jury Talking Point:** "When a user accidentally wanders into another app, Showhow doesn't just say 'Press Back'—it reads the system nav bar in read-only mode and rings the exact Back button whether it's on the left on a Pixel or on the right on a Samsung."
+- **Implementation Anchor:** `android/app/src/main/res/xml/accessibility_service_config.xml`, `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/app/showhow/ShowhowService.kt` (`findSystemBackBounds`, `resolveHomePackage`).
+
+## DEC-020 — Single Non-Touchable Overlay Window (Remove Floating Stop/Done Pill; Auto-Complete Only)
+- **Date:** 2026-12-09
+- **Category:** Accessibility / User Flow
+- **Decision:** Remove the floating touchable Stop/Done control pill completely, leaving only a single full-screen, non-touchable (`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`) `TYPE_ACCESSIBILITY_OVERLAY` window for the pulsing ring and hint card. Tasks complete automatically when the goal interaction is executed, and an active session can still be cancelled cleanly via a **रोकें (Stop)** button inside `ListenSheetActivity` (opened by the Accessibility button or Volume Down ×3).
+- **Why:** Real-device testing on Pixel 9a showed that a hovering Stop pill clutters the screen and competes visually with the app underneath (and duplicates the native Accessibility shortcut). Relying on automatic goal completion plus sheet-based Stop keeps the screen clean while preserving 100% pass-through tapping.
+- **Jury Talking Point:** "Showhow draws zero floating buttons over your apps—just one completely non-touchable highlight ring and hint card that finishes automatically the moment you complete the task."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/Overlay.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt` (`isSessionActive`), `android/app/src/main/java/app/showhow/ListenSheetActivity.kt`.
