@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- app_name and service_description are generated from app/build.gradle.kts -->
+    <string name="bubble_label">मदद</string>
+    <string name="status_on">Service is on</string>
+    <string name="status_off">Service is off</string>
+    <string name="open_accessibility_settings">Open Accessibility settings</string>
+    <string name="restricted_settings_note">On Android 13+, if the toggle is greyed out, go to App info → ⋮ → Allow restricted settings.</string>
+    <string name="debug_section">Debug</string>
+    <string name="debug_dump_tree">Dump screen tree to logcat</string>
+</resources>
