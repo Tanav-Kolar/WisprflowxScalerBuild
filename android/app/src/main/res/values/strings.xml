@@ -2,6 +2,7 @@
 <resources>
     <!-- app_name and service_description are generated from app/build.gradle.kts -->
     <string name="bubble_label">मदद</string>
+    <string name="bubble_hidden_message">Help button hidden. Press the Volume Down key 3 times quickly to bring it back.</string>
     <string name="status_on">Service is on</string>
     <string name="status_off">Service is off</string>
     <string name="open_accessibility_settings">Open Accessibility settings</string>

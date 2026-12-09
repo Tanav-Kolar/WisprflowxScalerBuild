@@ -1,5 +1,6 @@
 package app.showhow
 
+import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import android.os.Bundle
@@ -40,7 +41,8 @@ class MainActivity : ComponentActivity() {
 
     private fun isServiceEnabled(): Boolean {
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-        return enabled?.split(':')?.any { it.equals("$packageName/$packageName.ShowhowService", ignoreCase = true) } == true
+        val me = ComponentName(this, ShowhowService::class.java)
+        return enabled?.split(':')?.any { ComponentName.unflattenFromString(it) == me } == true
     }
 
     @androidx.compose.runtime.Composable

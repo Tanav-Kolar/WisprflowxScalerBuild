@@ -6,6 +6,8 @@ import android.content.Context
 object Prefs {
     private const val FILE = "showhow"
     const val KEY_DUMP_TREE = "dump_tree"
+    const val KEY_BUBBLE_RIGHT = "bubble_right"
+    const val KEY_BUBBLE_Y = "bubble_y"
 
     fun get(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }
