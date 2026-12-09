@@ -1,0 +1,50 @@
+package app.showhow
+
+/** Immutable state of an active guided session. */
+data class SessionState(
+    val flowId: String,
+    val stepIndex: Int = 0,
+    val history: List<String> = emptyList(),
+)
+
+enum class InteractionKind {
+    CLICK,
+    SELECT,
+}
+
+/** Pure-Kotlin representation of an explicit user interaction for `completeOn: "interaction"`. */
+data class UiInteraction(
+    val kind: InteractionKind,
+    val className: String,
+    val viewId: String?,
+    val text: String?,
+    val desc: String?,
+    val bounds: Rect4,
+)
+
+/**
+ * Seam between the step engine and step providers:
+ * - Tier 1: [JsonFlowSource] (offline verified JSON flows, Spec 01)
+ * - Tier 2: PlannerSource (Spec 02) — plugs in with zero changes to [StepEngine].
+ */
+interface StepSource {
+    /** Called on every settled snapshot while a session runs. Pure: no Android types. */
+    fun next(session: SessionState, screen: ScreenSnapshot): StepDecision
+
+    /** Optional hook for explicit user interactions (e.g. last step with `completeOn: "interaction"`). */
+    fun onInteraction(session: SessionState, screen: ScreenSnapshot, interaction: UiInteraction): StepDecision? = null
+
+    /** Returns the updated immutable [SessionState] after [decision]. */
+    fun updateSession(session: SessionState, decision: StepDecision): SessionState = when (decision) {
+        is StepDecision.Show -> session.copy(history = (session.history + decision.stepId).takeLast(20))
+        else -> session
+    }
+}
+
+sealed interface StepDecision {
+    data class Show(val stepId: String, val targetElementId: Int, val hint: Hint, val isLast: Boolean) : StepDecision
+    data class NotFound(val stepId: String, val hint: Hint?, val canScroll: Boolean) : StepDecision
+    data object OffPath : StepDecision
+    data object Blocked : StepDecision
+    data object Done : StepDecision
+}
