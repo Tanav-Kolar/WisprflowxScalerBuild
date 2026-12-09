@@ -42,8 +42,14 @@ class ShowhowService : AccessibilityService() {
         if (::bubble.isInitialized) bubble.reposition()
     }
 
-    // NEEDS CLARIFICATION: events are received but unused until the debug dump (later checkpoint) and guidance specs.
-    override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
+    // NEEDS CLARIFICATION: tap logging (SHOWHOW_CLICK) is gated by the same debug switch as the tree dump.
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (!BuildConfig.DEBUG || !Prefs.get(this).getBoolean(Prefs.KEY_DUMP_TREE, false)) return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> TreeDump.tree(rootInActiveWindow)
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> TreeDump.click(event)
+        }
+    }
 
     override fun onInterrupt() = Unit
 
