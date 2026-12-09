@@ -14,4 +14,25 @@
     <string name="restricted_settings_note">On Android 13+, if the toggle is greyed out, go to App info → ⋮ → Allow restricted settings.</string>
     <string name="debug_section">Debug</string>
     <string name="debug_dump_tree">Dump screen tree to logcat</string>
+    <string name="debug_log_sanitized">Log sanitized payload</string>
+    <string name="sheet_flows_heading">आप क्या करना चाहते हैं?</string>
+    <string name="sheet_service_off_guidance">Turn on %1$s in Accessibility settings first.</string>
+    <string name="overlay_stop_hi">रोकें</string>
+    <string name="overlay_stop_en">Stop</string>
+    <string name="overlay_done_hi">हो गया</string>
+    <string name="overlay_done_en">Done</string>
+    <string name="overlay_scroll_hi">नीचे स्क्रॉल करके देखिए</string>
+    <string name="overlay_scroll_en">Try scrolling down</string>
+    <string name="overlay_scroll_up_hi">ऊपर स्क्रॉल करके देखिए</string>
+    <string name="overlay_scroll_up_en">Try scrolling up</string>
+    <string name="overlay_scroll_both_hi">ऊपर या नीचे स्क्रॉल करके देखिए</string>
+    <string name="overlay_scroll_both_en">Try scrolling up or down</string>
+    <string name="overlay_not_found_hi">यह बटन अभी स्क्रीन पर नहीं दिख रहा</string>
+    <string name="overlay_not_found_en">This button isn\'t on the screen right now</string>
+    <string name="overlay_off_path_hi">आप रास्ते से हट गए हैं। पीछे जाने के लिए Back दबाइए</string>
+    <string name="overlay_off_path_en">You\'ve left the path. Press Back to go back.</string>
+    <string name="overlay_blocked_hi">इस ऐप में %1$s मदद नहीं करता</string>
+    <string name="overlay_blocked_en">%1$s doesn\'t help in this app</string>
+    <string name="overlay_complete_hi">शाबाश! आपने खुद कर लिया</string>
+    <string name="overlay_complete_en">Well done! You did it yourself.</string>
 </resources>
