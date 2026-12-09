@@ -5,6 +5,7 @@
     <string name="bubble_hidden_message">Help button hidden. Press the Volume Down key 3 times quickly to bring it back.</string>
     <string name="sheet_status_ready">Tap the mic and say what you need help with.</string>
     <string name="sheet_status_need_permission">Microphone permission is needed.</string>
+    <string name="open_app_settings">Open App settings</string>
     <string name="sheet_coming_soon">Coming soon</string>
     <string name="mic_description">Microphone</string>
     <string name="sheet_tagline">%1$s सिर्फ़ रास्ता दिखाता है — दबाना आपको है</string>

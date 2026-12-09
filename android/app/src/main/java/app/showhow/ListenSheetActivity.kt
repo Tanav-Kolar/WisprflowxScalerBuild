@@ -1,8 +1,11 @@
 package app.showhow
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,13 +50,35 @@ import androidx.compose.ui.unit.sp
  */
 class ListenSheetActivity : ComponentActivity() {
     private var micGranted by mutableStateOf(false)
-    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
+    private var micPermanentlyDenied by mutableStateOf(false)
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micGranted = granted
+        micPermanentlyDenied = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        micGranted = hasMicPermission()
         if (!micGranted) askMic.launch(Manifest.permission.RECORD_AUDIO)
         setContent { MaterialTheme { Sheet() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        micGranted = hasMicPermission()
+        if (micGranted) micPermanentlyDenied = false
+    }
+
+    private fun hasMicPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            ),
+        )
     }
 
     @Composable
@@ -95,11 +121,21 @@ class ListenSheetActivity : ComponentActivity() {
                             .border(3.dp, Color.Black, CircleShape)
                             .semantics { contentDescription = micDescription }
                             .clickable(role = Role.Button) {
-                                comingSoon = true // NEEDS CLARIFICATION: no speech recognition until a later spec
-                                if (!micGranted) askMic.launch(Manifest.permission.RECORD_AUDIO)
+                                if (micGranted) {
+                                    comingSoon = true // NEEDS CLARIFICATION: no speech recognition until a later spec
+                                } else if (micPermanentlyDenied) {
+                                    openAppSettings()
+                                } else {
+                                    askMic.launch(Manifest.permission.RECORD_AUDIO)
+                                }
                             },
                         contentAlignment = Alignment.Center,
                     ) { Text("🎤", fontSize = 56.sp) }
+                    if (!micGranted && micPermanentlyDenied) {
+                        Button(onClick = ::openAppSettings) {
+                            Text(stringResource(R.string.open_app_settings))
+                        }
+                    }
                     Text(
                         stringResource(R.string.sheet_tagline, stringResource(R.string.app_name)),
                         style = MaterialTheme.typography.bodyLarge,

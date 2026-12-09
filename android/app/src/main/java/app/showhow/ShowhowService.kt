@@ -7,16 +7,32 @@ import android.content.res.Configuration
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /** Read-only: this service never performs actions or gestures on the user's behalf. */
 class ShowhowService : AccessibilityService() {
+    companion object {
+        /** Live connection state of the service (true while bound and running). */
+        var isConnected by mutableStateOf(false)
+            private set
+
+        /** Debug-only screen-tree / click logcat toggle; kept in memory so it resets to off on restart. */
+        var dumpTree by mutableStateOf(false)
+    }
+
     private lateinit var bubble: Bubble
     private val volumeDown = VolumePressCounter()
     private val buttonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
-        override fun onClicked(controller: AccessibilityButtonController) = openSheet()
+        override fun onClicked(controller: AccessibilityButtonController) {
+            if (::bubble.isInitialized) bubble.show()
+            openSheet()
+        }
     }
 
     override fun onServiceConnected() {
+        isConnected = true
         bubble = Bubble(
             this,
             onTap = ::openSheet,
@@ -44,7 +60,7 @@ class ShowhowService : AccessibilityService() {
 
     // NEEDS CLARIFICATION: tap logging (SHOWHOW_CLICK) is gated by the same debug switch as the tree dump.
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!BuildConfig.DEBUG || !Prefs.get(this).getBoolean(Prefs.KEY_DUMP_TREE, false)) return
+        if (!BuildConfig.DEBUG || !dumpTree) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> TreeDump.tree(rootInActiveWindow)
             AccessibilityEvent.TYPE_VIEW_CLICKED -> TreeDump.click(event)
@@ -53,7 +69,13 @@ class ShowhowService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        isConnected = false
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        isConnected = false
         accessibilityButtonController.unregisterAccessibilityButtonCallback(buttonCallback)
         if (::bubble.isInitialized) bubble.hide()
         super.onDestroy()

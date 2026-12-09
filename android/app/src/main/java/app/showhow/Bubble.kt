@@ -65,7 +65,11 @@ class Bubble(
         }
         attachTouch(v)
         place()
-        wm.addView(v, params)
+        try {
+            wm.addView(v, params)
+        } catch (_: WindowManager.BadTokenException) {
+            return
+        }
         view = v
     }
 
