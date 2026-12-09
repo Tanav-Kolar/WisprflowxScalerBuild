@@ -5,8 +5,10 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -14,6 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.TextView
 import kotlin.math.hypot
@@ -35,7 +38,10 @@ class Bubble(
     private val params = WindowManager.LayoutParams(
         size, size,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+        // IN_SCREEN + NO_LIMITS: x/y are screen-absolute, not relative to the area below the status bar.
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
@@ -75,10 +81,24 @@ class Bubble(
         wm.updateViewLayout(v, params)
     }
 
+    /** Area the bubble may occupy: the screen minus system bars and cutout. */
+    private fun bounds(): Rect {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val m = wm.currentWindowMetrics
+            val i = m.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+            return Rect(i.left, i.top, m.bounds.width() - i.right, m.bounds.height() - i.bottom)
+        }
+        // ponytail: API 26-29 ignore system bar insets, so the bubble may touch the bars. Use insets if that matters.
+        val d = service.resources.displayMetrics
+        return Rect(0, 0, d.widthPixels, d.heightPixels)
+    }
+
     private fun place() {
-        val m = service.resources.displayMetrics
-        params.x = if (prefs.getBoolean(Prefs.KEY_BUBBLE_RIGHT, true)) m.widthPixels - size else 0
-        params.y = prefs.getInt(Prefs.KEY_BUBBLE_Y, m.heightPixels * 2 / 5).coerceIn(0, m.heightPixels - size)
+        val b = bounds()
+        params.x = if (prefs.getBoolean(Prefs.KEY_BUBBLE_RIGHT, true)) b.right - size else b.left
+        params.y = prefs.getInt(Prefs.KEY_BUBBLE_Y, b.top + b.height() * 2 / 5).coerceIn(b.top, b.bottom - size)
     }
 
     private fun attachTouch(v: View) {
@@ -101,9 +121,9 @@ class Bubble(
                         handler.removeCallbacks(longPress)
                     }
                     if (dragging) {
-                        val m = service.resources.displayMetrics
-                        params.x = (startX + dx).toInt().coerceIn(0, m.widthPixels - size)
-                        params.y = (startY + dy).toInt().coerceIn(0, m.heightPixels - size)
+                        val b = bounds()
+                        params.x = (startX + dx).toInt().coerceIn(b.left, b.right - size)
+                        params.y = (startY + dy).toInt().coerceIn(b.top, b.bottom - size)
                         wm.updateViewLayout(v, params)
                     }
                 }
@@ -122,10 +142,10 @@ class Bubble(
 
     private fun snap() {
         val v = view ?: return
-        val screenW = service.resources.displayMetrics.widthPixels
-        val right = params.x + size / 2 > screenW / 2
+        val b = bounds()
+        val right = params.x + size / 2 > b.centerX()
         prefs.edit().putBoolean(Prefs.KEY_BUBBLE_RIGHT, right).putInt(Prefs.KEY_BUBBLE_Y, params.y).apply()
-        ValueAnimator.ofInt(params.x, if (right) screenW - size else 0).apply {
+        ValueAnimator.ofInt(params.x, if (right) b.right - size else b.left).apply {
             duration = 150
             addUpdateListener {
                 if (view === v) {
