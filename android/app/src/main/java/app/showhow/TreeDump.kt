@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 object TreeDump {
     private const val TREE = "SHOWHOW_TREE"
     private const val CLICK = "SHOWHOW_CLICK"
+    private const val MAX_DEPTH = 50
 
     fun tree(root: AccessibilityNodeInfo?) {
         if (!BuildConfig.DEBUG || root == null) return
@@ -29,11 +30,16 @@ object TreeDump {
         } else {
             // The tapped view is often gone by the time we ask (e.g. the tap navigates away): use the event's own fields.
             val text = if (event.isPassword) "<password>" else event.text
-            Log.d(CLICK, "${event.className} (source gone) pkg=${event.packageName} text=\"$text\" desc=\"${event.contentDescription}\"")
+            val desc = if (event.isPassword) "<password>" else event.contentDescription
+            Log.d(CLICK, "${event.className} (source gone) pkg=${event.packageName} text=\"$text\" desc=\"$desc\"")
         }
     }
 
     private fun walk(node: AccessibilityNodeInfo, depth: Int) {
+        if (depth >= MAX_DEPTH) {
+            Log.d(TREE, "  ".repeat(depth) + "... (max depth $MAX_DEPTH reached)")
+            return
+        }
         Log.d(TREE, "  ".repeat(depth) + describe(node))
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
@@ -44,9 +50,10 @@ object TreeDump {
 
     private fun describe(n: AccessibilityNodeInfo): String {
         val bounds = android.graphics.Rect().also { n.getBoundsInScreen(it) }
-        // Password text is never logged, even in debug.
+        // Password text and contentDescription are never logged, even in debug.
         val text = if (n.isPassword) "<password>" else n.text
-        return "${n.className} id=${n.viewIdResourceName} text=\"$text\" desc=\"${n.contentDescription}\" " +
+        val desc = if (n.isPassword) "<password>" else n.contentDescription
+        return "${n.className} id=${n.viewIdResourceName} text=\"$text\" desc=\"$desc\" " +
             "clickable=${n.isClickable} password=${n.isPassword} visible=${n.isVisibleToUser} bounds=${bounds.toShortString()}"
     }
 

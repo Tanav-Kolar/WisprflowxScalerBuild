@@ -35,6 +35,7 @@ class Bubble(
     private val handler = Handler(Looper.getMainLooper())
     private val size = (72 * service.resources.displayMetrics.density).toInt()
     private var view: TextView? = null
+    private var snapAnimator: ValueAnimator? = null
     private val params = WindowManager.LayoutParams(
         size, size,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -69,16 +70,34 @@ class Bubble(
     }
 
     fun hide() {
+        snapAnimator?.cancel()
+        snapAnimator = null
         handler.removeCallbacksAndMessages(null)
-        view?.let { wm.removeView(it) }
+        view?.let {
+            try {
+                wm.removeView(it)
+            } catch (_: IllegalArgumentException) {
+                // Already detached during service teardown.
+            }
+        }
         view = null
     }
 
     /** Re-apply the saved position, e.g. after rotation. */
     fun reposition() {
         val v = view ?: return
+        snapAnimator?.cancel()
         place()
-        wm.updateViewLayout(v, params)
+        updateLayout(v)
+    }
+
+    private fun updateLayout(v: View) {
+        if (!v.isAttachedToWindow) return
+        try {
+            wm.updateViewLayout(v, params)
+        } catch (_: IllegalArgumentException) {
+            // Detached concurrently during teardown.
+        }
     }
 
     /** Area the bubble may occupy: the screen minus system bars and cutout. */
@@ -97,8 +116,10 @@ class Bubble(
 
     private fun place() {
         val b = bounds()
-        params.x = if (prefs.getBoolean(Prefs.KEY_BUBBLE_RIGHT, true)) b.right - size else b.left
-        params.y = prefs.getInt(Prefs.KEY_BUBBLE_Y, b.top + b.height() * 2 / 5).coerceIn(b.top, b.bottom - size)
+        val maxX = (b.right - size).coerceAtLeast(b.left)
+        val maxY = (b.bottom - size).coerceAtLeast(b.top)
+        params.x = if (prefs.getBoolean(Prefs.KEY_BUBBLE_RIGHT, true)) maxX else b.left
+        params.y = prefs.getInt(Prefs.KEY_BUBBLE_Y, b.top + b.height() * 2 / 5).coerceIn(b.top, maxY)
     }
 
     private fun attachTouch(v: View) {
@@ -110,6 +131,7 @@ class Bubble(
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    snapAnimator?.cancel()
                     downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y
                     dragging = false; longPressed = false
                     handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
@@ -122,9 +144,11 @@ class Bubble(
                     }
                     if (dragging) {
                         val b = bounds()
-                        params.x = (startX + dx).toInt().coerceIn(b.left, b.right - size)
-                        params.y = (startY + dy).toInt().coerceIn(b.top, b.bottom - size)
-                        wm.updateViewLayout(v, params)
+                        val maxX = (b.right - size).coerceAtLeast(b.left)
+                        val maxY = (b.bottom - size).coerceAtLeast(b.top)
+                        params.x = (startX + dx).toInt().coerceIn(b.left, maxX)
+                        params.y = (startY + dy).toInt().coerceIn(b.top, maxY)
+                        updateLayout(v)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -143,14 +167,16 @@ class Bubble(
     private fun snap() {
         val v = view ?: return
         val b = bounds()
+        val maxX = (b.right - size).coerceAtLeast(b.left)
         val right = params.x + size / 2 > b.centerX()
         prefs.edit().putBoolean(Prefs.KEY_BUBBLE_RIGHT, right).putInt(Prefs.KEY_BUBBLE_Y, params.y).apply()
-        ValueAnimator.ofInt(params.x, if (right) b.right - size else b.left).apply {
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(params.x, if (right) maxX else b.left).apply {
             duration = 150
             addUpdateListener {
                 if (view === v) {
                     params.x = it.animatedValue as Int
-                    wm.updateViewLayout(v, params)
+                    updateLayout(v)
                 }
             }
             start()

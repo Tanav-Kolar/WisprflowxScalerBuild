@@ -32,7 +32,7 @@ class ShowhowService : AccessibilityService() {
             event.repeatCount == 0 &&
             volumeDown.onPress(event.eventTime)
         ) {
-            bubble.show() // no-op if already visible
+            if (::bubble.isInitialized) bubble.show() // no-op if already visible
             openSheet()
         }
         return false // never consume: the volume must still change
