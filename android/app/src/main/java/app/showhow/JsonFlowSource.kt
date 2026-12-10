@@ -1,6 +1,7 @@
 package app.showhow
 
 import app.showhow.sanitizer.AppLists
+import app.showhow.sanitizer.ScreenBlock
 
 /**
  * Tier-1 [StepSource] backed by a verified local [Flow].
@@ -10,10 +11,11 @@ class JsonFlowSource(
     val flow: Flow,
     private val blockedPackages: Set<String> = AppLists.BLOCKED_PACKAGES,
     private val homePackage: String? = null,
+    private val blockedScreens: List<ScreenBlock> = AppLists.BLOCKED_SCREENS,
 ) : StepSource {
 
     override fun next(session: SessionState, screen: ScreenSnapshot): StepDecision {
-        if (screen.packageName in blockedPackages) return StepDecision.Blocked
+        if (AppLists.blockReason(screen, blockedPackages, blockedScreens) != null) return StepDecision.Blocked
         if (flow.steps.isEmpty()) return StepDecision.Done
 
         val i = session.stepIndex.coerceIn(0, flow.steps.lastIndex)
@@ -81,7 +83,7 @@ class JsonFlowSource(
         screen: ScreenSnapshot,
         interaction: UiInteraction,
     ): StepDecision? {
-        if (screen.packageName in blockedPackages) return null
+        if (AppLists.blockReason(screen, blockedPackages, blockedScreens) != null) return null
         if (flow.steps.isEmpty()) return null
         val lastIndex = flow.steps.lastIndex
         if (session.stepIndex != lastIndex) return null

@@ -1,5 +1,7 @@
 package app.showhow
 
+import kotlinx.serialization.Serializable
+
 /** Immutable state of an active guided session. */
 data class SessionState(
     val flowId: String,
@@ -7,12 +9,14 @@ data class SessionState(
     val history: List<String> = emptyList(),
 )
 
+@Serializable
 enum class InteractionKind {
     CLICK,
     SELECT,
 }
 
 /** Pure-Kotlin representation of an explicit user interaction for `completeOn: "interaction"`. */
+@Serializable
 data class UiInteraction(
     val kind: InteractionKind,
     val className: String,

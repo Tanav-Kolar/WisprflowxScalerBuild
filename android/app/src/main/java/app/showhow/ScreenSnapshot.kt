@@ -1,6 +1,9 @@
 package app.showhow
 
+import kotlinx.serialization.Serializable
+
 /** Plain integer rectangle (no android.graphics.Rect) so all engine and sanitizer code is JVM-testable. */
+@Serializable
 data class Rect4(
     val left: Int,
     val top: Int,
@@ -17,6 +20,7 @@ data class Rect4(
             other.right <= right && other.bottom <= bottom
 }
 
+@Serializable
 data class UiElement(
     val id: Int,
     val parentId: Int?,
@@ -37,6 +41,7 @@ data class UiElement(
  * In-memory, immutable copy of a settled Android accessibility tree.
  * Never persisted to disk; password nodes have text and desc nulled at copy time.
  */
+@Serializable
 data class ScreenSnapshot(
     val packageName: String,
     val elements: List<UiElement>,

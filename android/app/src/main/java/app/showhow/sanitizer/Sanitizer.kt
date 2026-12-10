@@ -43,19 +43,54 @@ object Sanitizer {
     private val digitsRegex = Regex("""\d(?:[\s-]?\d){3,}""")
     private val whitespaceRegex = Regex("""\s+""")
 
-    private val json = Json { encodeDefaults = true }
+    private val json = Json { encodeDefaults = true; prettyPrint = false }
+    private val prettyJson = Json { encodeDefaults = true; prettyPrint = true }
 
     fun toJson(payload: SanitizedScreen): String =
         json.encodeToString(SanitizedScreen.serializer(), payload)
+
+    fun toPrettyJson(payload: SanitizedScreen): String =
+        prettyJson.encodeToString(SanitizedScreen.serializer(), payload)
 
     fun sanitize(
         screen: ScreenSnapshot,
         blockedPackages: Set<String> = AppLists.BLOCKED_PACKAGES,
         personalContentPackages: Set<String> = AppLists.PERSONAL_CONTENT_PACKAGES,
-    ): SanitizeResult {
-        // 1. Blocklist check: produce nothing else.
-        if (screen.packageName in blockedPackages) {
-            return SanitizeResult.Blocked("blocked_package")
+        blockedScreens: List<ScreenBlock> = AppLists.BLOCKED_SCREENS,
+    ): SanitizeResult = sanitizeWithAudit(
+        screen = screen,
+        blockedPackages = blockedPackages,
+        personalContentPackages = personalContentPackages,
+        blockedScreens = blockedScreens,
+    ).result
+
+    fun sanitizeWithAudit(
+        screen: ScreenSnapshot,
+        blockedPackages: Set<String> = AppLists.BLOCKED_PACKAGES,
+        personalContentPackages: Set<String> = AppLists.PERSONAL_CONTENT_PACKAGES,
+        blockedScreens: List<ScreenBlock> = AppLists.BLOCKED_SCREENS,
+    ): AuditedResult {
+        // 1. App- and screen-level blocklist check: produce nothing else.
+        val blockReason = AppLists.blockReason(screen, blockedPackages, blockedScreens)
+        if (blockReason != null) {
+            val blockRule = if (blockReason == "blocked_package") Rule.BLOCKED_APP else Rule.BLOCKED_SCREEN
+            val audit = screen.elements.map { el ->
+                AuditEntry(
+                    elementId = el.id,
+                    rawText = el.text,
+                    rawDesc = el.desc,
+                    role = deriveRole(el.className, insideScrollable = false),
+                    outcome = Outcome.DROPPED,
+                    rules = buildList {
+                        add(blockRule)
+                        if (screen.truncated && el.id == screen.elements.lastOrNull()?.id) add(Rule.CAP_TRUNCATED)
+                    },
+                    sentLabel = null,
+                    n = null,
+                    bounds = el.bounds,
+                )
+            }
+            return AuditedResult(SanitizeResult.Blocked(blockReason), audit)
         }
 
         val byId = screen.elements.associateBy { it.id }
@@ -64,8 +99,20 @@ object Sanitizer {
             .groupBy { it.parentId!! }
 
         // 2 & 3. Keep only clickable & visible elements; drop password nodes and clickable wrappers around password nodes.
-        val actionable = screen.elements.filter { el ->
-            el.clickable && el.visible && !el.password && !hasPasswordDescendant(el.id, childrenByParent)
+        val dropReasonsById = HashMap<Int, List<Rule>>(screen.elements.size)
+        val actionable = ArrayList<UiElement>(screen.elements.size)
+        for (el in screen.elements) {
+            val dropRules = buildList {
+                if (el.password) add(Rule.PASSWORD)
+                if (!el.password && hasPasswordDescendant(el.id, childrenByParent)) add(Rule.PASSWORD_WRAPPER)
+                if (!el.visible) add(Rule.INVISIBLE)
+                if (!el.clickable) add(Rule.NOT_ACTIONABLE)
+            }
+            if (dropRules.isEmpty()) {
+                actionable.add(el)
+            } else {
+                dropReasonsById[el.id] = dropRules
+            }
         }
 
         // 4. Sort in reading order (top-to-bottom, then left-to-right) so n, <ITEM_k>, and <TEXT_n> are deterministic.
@@ -76,38 +123,94 @@ object Sanitizer {
         val isPersonalApp = screen.packageName in personalContentPackages
         val sanitizedElements = ArrayList<SanitizedElement>(sorted.size)
         val localMap = LinkedHashMap<Int, Int>(sorted.size)
+        val keptAuditById = HashMap<Int, AuditEntry>(sorted.size)
         var itemCounter = 0
 
         sorted.forEachIndexed { index, el ->
             val n = index + 1
             val insideScrollable = hasScrollableAncestor(el, byId)
+            val role = deriveRole(el.className, insideScrollable)
 
-            val label = if (isPersonalApp && insideScrollable) {
+            val label: String
+            val outcome: Outcome
+            val rules: List<Rule>
+            val spans: List<IntRange>
+
+            if (isPersonalApp && insideScrollable) {
                 itemCounter++
-                "<ITEM_$itemCounter>"
+                label = "<ITEM_$itemCounter>"
+                val raw = extractLabel(el, childrenByParent)
+                outcome = Outcome.MASKED
+                rules = listOf(Rule.PERSONAL_ITEM)
+                spans = if (raw.isNotEmpty()) listOf(0 until raw.length) else emptyList()
             } else {
                 val raw = extractLabel(el, childrenByParent)
-                val masked = maskLabel(raw)
-                if (masked.length > MAX_LABEL_LENGTH) "<TEXT_$n>" else masked
+                val maskResult = maskLabelWithAudit(raw)
+                if (maskResult.masked.length > MAX_LABEL_LENGTH) {
+                    label = "<TEXT_$n>"
+                    outcome = Outcome.MASKED
+                    rules = maskResult.rules + Rule.LONG_TEXT
+                    spans = if (raw.isNotEmpty()) listOf(0 until raw.length) else emptyList()
+                } else {
+                    label = maskResult.masked
+                    rules = maskResult.rules
+                    outcome = if (rules.isEmpty()) Outcome.KEPT else Outcome.MASKED
+                    spans = maskResult.spans
+                }
             }
 
             sanitizedElements.add(
                 SanitizedElement(
                     n = n,
-                    role = deriveRole(el.className, insideScrollable),
+                    role = role,
                     label = label,
                 ),
             )
             localMap[n] = el.id
+            keptAuditById[el.id] = AuditEntry(
+                elementId = el.id,
+                rawText = el.text,
+                rawDesc = el.desc,
+                role = role,
+                outcome = outcome,
+                rules = rules,
+                sentLabel = label,
+                n = n,
+                maskedSpans = spans,
+                bounds = el.bounds,
+            )
         }
 
-        return SanitizeResult.Ok(
-            payload = SanitizedScreen(
-                app = screen.packageName,
-                elements = sanitizedElements,
-                truncated = screen.truncated,
+        val lastElementId = screen.elements.lastOrNull()?.id
+        val audit = screen.elements.map { el ->
+            val base = keptAuditById[el.id] ?: AuditEntry(
+                elementId = el.id,
+                rawText = el.text,
+                rawDesc = el.desc,
+                role = deriveRole(el.className, hasScrollableAncestor(el, byId)),
+                outcome = Outcome.DROPPED,
+                rules = dropReasonsById[el.id].orEmpty(),
+                sentLabel = null,
+                n = null,
+                bounds = el.bounds,
+            )
+            if (screen.truncated && el.id == lastElementId) {
+                base.copy(rules = base.rules + Rule.CAP_TRUNCATED)
+            } else {
+                base
+            }
+        }
+
+        return AuditedResult(
+            result = SanitizeResult.Ok(
+                payload = SanitizedScreen(
+                    app = screen.packageName,
+                    elements = sanitizedElements,
+                    truncated = screen.truncated,
+                ),
+                localMap = localMap,
             ),
-            localMap = localMap,
+            audit = audit,
         )
     }
 
@@ -158,14 +261,46 @@ object Sanitizer {
         return walk(el.id).orEmpty()
     }
 
-    private fun maskLabel(raw: String): String {
-        if (raw.isEmpty()) return ""
+    private data class MaskResult(
+        val masked: String,
+        val rules: List<Rule>,
+        val spans: List<IntRange>,
+    )
+
+    private fun maskLabelWithAudit(raw: String): MaskResult {
+        if (raw.isEmpty()) return MaskResult("", emptyList(), emptyList())
+        val rules = ArrayList<Rule>(4)
+        val spans = ArrayList<IntRange>(4)
+
+        fun collectSpans(regex: Regex, rule: Rule, current: String, replacement: String): String {
+            var matched = false
+            val next = regex.replace(current) {
+                matched = true
+                replacement
+            }
+            if (matched) {
+                rules.add(rule)
+                for (m in regex.findAll(raw)) {
+                    val r = m.range
+                    if (spans.none { existing -> r.first <= existing.last && r.last >= existing.first }) {
+                        spans.add(r)
+                    }
+                }
+            }
+            return next
+        }
+
         var s = raw
-        s = urlRegex.replace(s, "<URL>")
-        s = emailOrUpiRegex.replace(s, "<EMAIL>")
-        s = indiaPhoneRegex.replace(s, "<NUMBER>")
-        s = digitsRegex.replace(s, "<NUMBER>")
-        return whitespaceRegex.replace(s.trim(), " ")
+        s = collectSpans(urlRegex, Rule.URL, s, "<URL>")
+        s = collectSpans(emailOrUpiRegex, Rule.EMAIL_OR_UPI, s, "<EMAIL>")
+        s = collectSpans(indiaPhoneRegex, Rule.PHONE, s, "<NUMBER>")
+        s = collectSpans(digitsRegex, Rule.DIGITS, s, "<NUMBER>")
+        val normalized = whitespaceRegex.replace(s.trim(), " ")
+        return MaskResult(
+            masked = normalized,
+            rules = rules,
+            spans = spans.sortedBy { it.first },
+        )
     }
 
     private fun deriveRole(className: String, insideScrollable: Boolean): String {

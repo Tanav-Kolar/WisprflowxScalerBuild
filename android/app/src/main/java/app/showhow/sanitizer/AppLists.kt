@@ -1,5 +1,18 @@
 package app.showhow.sanitizer
 
+import app.showhow.ElementMatcher
+import app.showhow.Matcher
+import app.showhow.ScreenSnapshot
+
+/**
+ * Rule for blocking a specific sensitive screen inside an otherwise-allowed app.
+ */
+data class ScreenBlock(
+    val packageName: String,
+    val anchor: ElementMatcher,
+    val reason: String,
+)
+
 /**
  * Shared app classification sets used by both [Sanitizer] and [app.showhow.JsonFlowSource].
  *
@@ -85,4 +98,37 @@ object AppLists {
         // Microsoft Outlook
         "com.microsoft.office.outlook",
     )
+
+    /**
+     * Screen-level blocks: a package is allowed up to a sensitive screen, then blocked when [anchor] matches.
+     */
+    val BLOCKED_SCREENS: List<ScreenBlock> = listOf(
+        // DigiLocker document viewer: guidance works up to the document list, stops at the document itself.
+        // NEEDS CLARIFICATION:
+        // - human confirms this privacy rule
+        // - human confirms DigiLocker's package id (e.g. "com.digilocker.android")
+        // - human fills in the anchor from SHOWHOW_TREE dumps
+        // ScreenBlock(
+        //     packageName = "com.digilocker.android",
+        //     anchor = ElementMatcher(viewId = "..."),
+        //     reason = "digilocker_document",
+        // ),
+    )
+
+    /**
+     * Single source of truth for app- and screen-level blocks, shared by [Sanitizer] and [app.showhow.JsonFlowSource].
+     */
+    fun blockReason(
+        screen: ScreenSnapshot,
+        blockedPackages: Set<String> = BLOCKED_PACKAGES,
+        blockedScreens: List<ScreenBlock> = BLOCKED_SCREENS,
+    ): String? {
+        if (screen.packageName in blockedPackages) return "blocked_package"
+        for (block in blockedScreens) {
+            if (screen.packageName == block.packageName && Matcher.findMatch(screen, block.anchor) != null) {
+                return "blocked_screen:${block.reason}"
+            }
+        }
+        return null
+    }
 }
