@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.showhow.sanitizer.SanitizeResult
 import app.showhow.sanitizer.Sanitizer
+import app.showhow.sanitizer.SendLog
 
 /** Read-only: this service never executes actions or gestures on the user's behalf. */
 class ShowhowService : AccessibilityService() {
@@ -22,6 +23,9 @@ class ShowhowService : AccessibilityService() {
         private const val SANITIZED_TAG = "SHOWHOW_SANITIZED"
         private const val SETTLE_DELAY_MS = 150L
         private const val START_DELAY_MS = 250L
+        private const val CHECK_SCREEN_DELAY_MS = 300L
+        private const val CHECK_SCREEN_RETRY_MS = 150L
+        private const val CHECK_SCREEN_MAX_RETRIES = 4
 
         /** Live connection state of the service (true while bound and running). */
         var isConnected by mutableStateOf(false)
@@ -37,6 +41,23 @@ class ShowhowService : AccessibilityService() {
         /** Debug-only sanitized payload logcat toggle; kept in memory so it resets to off on restart. */
         var logSanitized by mutableStateOf(false)
 
+        /** Debug-only trajectory capture toggle; kept in memory so it resets to off on restart. */
+        var recordTask by mutableStateOf(false)
+            private set
+
+        /** Debug-only goal metadata for the current/next trajectory recording. */
+        var recordGoal by mutableStateOf("")
+
+        fun setRecording(enabled: Boolean) {
+            if (!BuildConfig.DEBUG) return
+            recordTask = enabled
+            if (enabled) {
+                CaptureLog.start(recordGoal)
+            } else {
+                CaptureLog.stop()
+            }
+        }
+
         private var instance: ShowhowService? = null
 
         /** Starts a guided flow session, stopping any previous one. Returns false if service is not connected. */
@@ -48,6 +69,16 @@ class ShowhowService : AccessibilityService() {
 
         fun stopSession() {
             instance?.endSession()
+        }
+
+        /**
+         * Closes the sheet, waits for the underlying app to regain focus, snapshots + audits it,
+         * logs to [SendLog], and opens [SendsActivity] on that entry.
+         */
+        fun checkThisScreen(): Boolean {
+            val service = instance ?: return false
+            service.scheduleCheckThisScreen()
+            return true
         }
     }
 
@@ -96,6 +127,9 @@ class ShowhowService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_SELECTED,
             -> {
+                if (BuildConfig.DEBUG && recordTask && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                    CaptureLog.recordClick(buildInteraction(event))
+                }
                 if (activeEngine != null) {
                     val interaction = buildInteraction(event)
                     val decision = activeEngine.onInteraction(interaction)
@@ -113,7 +147,7 @@ class ShowhowService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_SCROLLED,
             AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             -> {
-                if (activeEngine != null || (BuildConfig.DEBUG && logSanitized)) {
+                if (activeEngine != null || (BuildConfig.DEBUG && (logSanitized || recordTask))) {
                     scheduleSettle(SETTLE_DELAY_MS)
                 }
             }
@@ -124,6 +158,8 @@ class ShowhowService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         endSession()
+        SendLog.clear()
+        setRecording(false)
         instance = null
         isConnected = false
         return super.onUnbind(intent)
@@ -131,6 +167,8 @@ class ShowhowService : AccessibilityService() {
 
     override fun onDestroy() {
         endSession()
+        SendLog.clear()
+        setRecording(false)
         instance = null
         isConnected = false
         accessibilityButtonController.unregisterAccessibilityButtonCallback(buttonCallback)
@@ -139,6 +177,7 @@ class ShowhowService : AccessibilityService() {
 
     private fun beginSession(flow: Flow) {
         endSession()
+        SendLog.resetSessionDedupe()
         val homePkg = resolveHomePackage()
         engine = StepEngine(flowId = flow.id, source = JsonFlowSource(flow, homePackage = homePkg))
         isSessionActive = true
@@ -171,17 +210,54 @@ class ShowhowService : AccessibilityService() {
         // Never snapshot Showhow's own window (CHG-002).
         if (snapshot.packageName == packageName) return
 
-        if (BuildConfig.DEBUG && logSanitized) {
-            when (val res = Sanitizer.sanitize(snapshot)) {
-                is SanitizeResult.Ok -> Log.d(SANITIZED_TAG, Sanitizer.toJson(res.payload))
-                is SanitizeResult.Blocked -> Log.d(SANITIZED_TAG, "BLOCKED: ${res.reason} (${snapshot.packageName})")
+        if (BuildConfig.DEBUG && recordTask) {
+            CaptureLog.recordScreen(snapshot)
+        }
+
+        val debugLogOn = BuildConfig.DEBUG && logSanitized
+        val activeEngine = engine?.takeIf { it.isActive }
+
+        if (debugLogOn || activeEngine != null) {
+            val audited = Sanitizer.sanitizeWithAudit(snapshot)
+            if (debugLogOn) {
+                when (val res = audited.result) {
+                    is SanitizeResult.Ok -> Log.d(SANITIZED_TAG, Sanitizer.toJson(res.payload))
+                    is SanitizeResult.Blocked -> Log.d(SANITIZED_TAG, "BLOCKED: ${res.reason} (${snapshot.packageName})")
+                }
+            }
+            if (activeEngine != null) {
+                SendLog.record(snapshot.packageName, audited, deduplicateSession = true)
+            } else if (debugLogOn) {
+                SendLog.record(snapshot.packageName, audited, deduplicateSession = true)
             }
         }
 
-        val activeEngine = engine?.takeIf { it.isActive } ?: return
+        if (activeEngine == null) return
         val decision = activeEngine.onSnapshot(snapshot)
         logDecision(decision, snapshot)
         renderDecision(decision, snapshot)
+    }
+
+    private fun scheduleCheckThisScreen(attempt: Int = 0) {
+        val delay = if (attempt == 0) CHECK_SCREEN_DELAY_MS else CHECK_SCREEN_RETRY_MS
+        mainHandler.postDelayed({
+            val snapshot = SnapshotCapture.capture(rootInActiveWindow)
+            if ((snapshot == null || snapshot.packageName == packageName) && attempt < CHECK_SCREEN_MAX_RETRIES) {
+                scheduleCheckThisScreen(attempt + 1)
+                return@postDelayed
+            }
+            val intent = Intent(this, SendsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (snapshot != null && snapshot.packageName != packageName) {
+                val audited = Sanitizer.sanitizeWithAudit(snapshot)
+                val entry = SendLog.record(snapshot.packageName, audited, deduplicateSession = false)
+                if (entry != null) {
+                    intent.putExtra(SendsActivity.EXTRA_ENTRY_ID, entry.id)
+                }
+            } else {
+                intent.putExtra(SendsActivity.EXTRA_NO_WINDOW, true)
+            }
+            startActivity(intent)
+        }, delay)
     }
 
     private fun renderDecision(decision: StepDecision, snapshot: ScreenSnapshot) {

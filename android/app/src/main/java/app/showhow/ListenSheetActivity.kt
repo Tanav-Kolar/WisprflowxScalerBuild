@@ -27,8 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -170,13 +172,7 @@ class ListenSheetActivity : ComponentActivity() {
                                     contentColor = Color.White,
                                 ),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(flow.title.hi, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                    Text(flow.title.en, fontSize = 14.sp, color = Color(0xFFFFF5C0))
-                                }
+                                Text(flow.title.en, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -195,11 +191,34 @@ class ListenSheetActivity : ComponentActivity() {
                             ),
                         ) {
                             Text(
-                                "${stringResource(R.string.overlay_stop_hi)} (${stringResource(R.string.overlay_stop_en)})",
+                                stringResource(R.string.overlay_stop_en),
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (ShowhowService.checkThisScreen()) {
+                                finish()
+                            } else {
+                                showServiceOffWarning = true
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.check_this_screen_button), fontWeight = FontWeight.SemiBold)
+                    }
+
+                    TextButton(
+                        onClick = {
+                            startActivity(Intent(this@ListenSheetActivity, SendsActivity::class.java))
+                            finish()
+                        },
+                    ) {
+                        Text(stringResource(R.string.what_sends_button, stringResource(R.string.app_name)))
                     }
 
                     if (showServiceOffWarning || !ShowhowService.isConnected) {

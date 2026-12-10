@@ -9,10 +9,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -30,8 +35,15 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Screen() {
-        Column(Modifier.statusBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+        val appName = stringResource(R.string.app_name)
+        Column(
+            Modifier
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(appName, style = MaterialTheme.typography.headlineMedium)
             Text(
                 stringResource(if (ShowhowService.isConnected) R.string.status_on else R.string.status_off),
                 style = MaterialTheme.typography.titleLarge,
@@ -39,8 +51,11 @@ class MainActivity : ComponentActivity() {
             Button(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                 Text(stringResource(R.string.open_accessibility_settings))
             }
+            OutlinedButton(onClick = { startActivity(Intent(this@MainActivity, SendsActivity::class.java)) }) {
+                Text(stringResource(R.string.what_sends_button, appName))
+            }
             Text(
-                stringResource(R.string.setup_both_toggles_note, stringResource(R.string.app_name)),
+                stringResource(R.string.setup_both_toggles_note, appName),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(stringResource(R.string.restricted_settings_note), style = MaterialTheme.typography.bodyMedium)
@@ -65,5 +80,20 @@ class MainActivity : ComponentActivity() {
             )
             Text(stringResource(R.string.debug_log_sanitized))
         }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(
+                checked = ShowhowService.recordTask,
+                onCheckedChange = { ShowhowService.setRecording(it) },
+            )
+            Text(stringResource(R.string.debug_record_task))
+        }
+        OutlinedTextField(
+            value = ShowhowService.recordGoal,
+            onValueChange = { ShowhowService.recordGoal = it },
+            label = { Text(stringResource(R.string.debug_record_goal)) },
+            singleLine = true,
+            enabled = !ShowhowService.recordTask,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

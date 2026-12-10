@@ -35,6 +35,10 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Sheet" />
 
+        <activity
+            android:name=".SendsActivity"
+            android:exported="false" />
+
         <service
             android:name=".ShowhowService"
             android:exported="true"

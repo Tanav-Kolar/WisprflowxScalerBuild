@@ -35,4 +35,23 @@
     <string name="overlay_blocked_en">%1$s doesn\'t help in this app</string>
     <string name="overlay_complete_hi">शाबाश! आपने खुद कर लिया</string>
     <string name="overlay_complete_en">Well done! You did it yourself.</string>
+    <string name="what_sends_button">What %1$s sends</string>
+    <string name="check_this_screen_button">Check this screen</string>
+    <string name="sends_title">What %1$s sends</string>
+    <string name="sends_banner_none">Nothing leaves the phone yet. Below is what would be sent.</string>
+    <string name="sends_clear">Clear</string>
+    <string name="sends_empty">No screens checked yet. Tap "Check this screen" from the help sheet over any app.</string>
+    <string name="sends_no_window">Could not read the app underneath. Try again over another app.</string>
+    <string name="sends_tab_sent">Sent</string>
+    <string name="sends_tab_diff">Screen vs sent</string>
+    <string name="sends_tab_layout">Layout</string>
+    <string name="sends_layout_blur">Blur masked</string>
+    <string name="sends_layout_dropped">Show dropped</string>
+    <string name="sends_copy_payload">Copy payload</string>
+    <string name="sends_copied">Payload copied</string>
+    <string name="sends_blocked_label">Blocked (%1$s)</string>
+    <string name="sends_counts_label">Seen %1$d · Sent %2$d · Masked %3$d · Dropped %4$d</string>
+    <string name="sends_back">Back</string>
+    <string name="debug_record_task">Record task</string>
+    <string name="debug_record_goal">Goal for this recording</string>
 </resources>
