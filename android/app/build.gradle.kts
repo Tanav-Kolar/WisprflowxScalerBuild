@@ -50,6 +50,35 @@ android {
             assets.srcDirs("../../flows")
         }
     }
+
+    testOptions {
+        unitTests.all { testTask ->
+            val isSanitizerReport = gradle.startParameter.taskNames.any { it.endsWith("sanitizerReport") }
+            if (isSanitizerReport) {
+                testTask.filter {
+                    includeTestsMatching("app.showhow.SanitizerReportRunner")
+                }
+                val fixturesDirProp = (project.findProperty("fixturesDir") as? String) ?: "../../evals/fixtures"
+                val reportsDirProp = (project.findProperty("reportsDir") as? String) ?: "../../evals/reports"
+                testTask.systemProperty("showhow.fixturesDir", file(fixturesDirProp).absolutePath)
+                testTask.systemProperty("showhow.reportsDir", file(reportsDirProp).absolutePath)
+                testTask.outputs.upToDateWhen { false }
+                testTask.testLogging {
+                    showStandardStreams = true
+                }
+            } else {
+                testTask.filter {
+                    excludeTestsMatching("app.showhow.SanitizerReportRunner")
+                }
+            }
+        }
+    }
+}
+
+tasks.register("sanitizerReport") {
+    group = "verification"
+    description = "Runs the real Kotlin sanitizer over eval fixtures, writes HTML/MD reports, and fails on canary leaks."
+    dependsOn("testDebugUnitTest")
 }
 
 dependencies {
