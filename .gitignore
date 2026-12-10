@@ -29,8 +29,11 @@ __pycache__/
 build/
 dist/
 
-# Evals: private fixtures are never committed
+# Evals: private fixtures, raw audits, and private reports are never committed
 evals/fixtures/private/
+canaries.txt
+evals/reports/sanitizer-report.private.html
+*.audit.json
 
 # Local spec checkpoints (not part of the repo)
 checkpoint-steer-docs/

@@ -147,3 +147,16 @@ A running log of real-world Android, accessibility, privacy, and UX challenges c
   Record read-only `ACTION_SCROLL_FORWARD` (`canScrollForward`) and `ACTION_SCROLL_BACKWARD` (`canScrollBackward`) availability from `AccessibilityNodeInfo.actionList` on scrollable nodes in `ScreenSnapshot`. When at the bottom (`canScrollBackward && !canScrollForward`), prompt *"ऊपर स्क्रॉल करके देखिए / Try scrolling up"*; when in the middle (`both`), prompt *"ऊपर या नीचे स्क्रॉल करके देखिए / Try scrolling up or down"*; and for clipped edge slivers, point toward the edge where the target is peeking.
 - **Judge / Video Voiceover:**
   > "Older users often flick past a setting and land at the very bottom of the page. Instead of blindly repeating 'scroll down', Showhow checks which scroll directions the list actually supports—so if you're at the bottom, it immediately tells you to scroll back up."
+
+---
+
+## CHG-013 — Visualizing Redacted Screens Without Capturing Pixels & Opaque `<ITEM_n>` Contact Selection
+- **Area:** Spec 02 — "What Showhow sends" UX & Privacy Model (Caught on Pixel 9a)
+- **The Problem (Simple & Technical):**
+  1. Testing "Check this screen" over WhatsApp produced a flat list of `<ITEM_1>..<ITEM_n>`, which makes it hard for users and judges to picture *where* those redacted items sit on the real screen—while taking a real screenshot (`takeScreenshot()`) would pull raw profile photos and image pixels into memory.
+  2. Redacting chat names to `<ITEM_n>` also means a future cloud AI planner cannot see which contact row corresponds to *"Ramesh"*.
+- **The Fix:**
+  1. Carry `Rect4` element bounds into `AuditEntry` (in-memory only) and render a scaled 2D **Layout** wireframe tab in `SendsActivity` showing kept buttons and blurred `<ITEM_n>` blocks at their exact screen coordinates—zero screenshots, zero pixels.
+  2. Keep `<ITEM_n>` opaque to the cloud planner: the cloud AI guides navigation around the contact list (e.g., Search, Attach, Send) while the user taps the contact themselves (with optional local/on-device matching possible later in Spec 03+ using the on-device `localMap`).
+- **Judge / Video Voiceover:**
+  > "When you test Showhow on WhatsApp, you want to see the actual screen with names blurred—not just a wall of JSON. Instead of taking screenshots, we use the accessibility layout coordinates we already have to draw a live wireframe with every personal row blurred out, and we keep those names completely opaque to the cloud AI."

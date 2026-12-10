@@ -15,6 +15,9 @@ jobs:
           java-version: 17
       - name: Boundaries (the app never acts for the user, never uses the network)
         run: "! grep -rn -E 'performAction|dispatchGesture|SYSTEM_ALERT_WINDOW|INTERNET' android/app/src/main"
+      - name: Privacy (private fixtures, canaries, raw audits, and private report are never tracked)
+        run: |
+          test -z "$(git ls-files 'evals/fixtures/private/**' '*canaries.txt' '*sanitizer-report.private.html' '*.audit.json')"
       - name: Build debug APK and run unit tests
         working-directory: android
         run: ./gradlew assembleDebug testDebugUnitTest

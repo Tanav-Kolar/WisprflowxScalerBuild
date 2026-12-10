@@ -169,3 +169,51 @@ This document records every major/pivotal decision made across security, privacy
 - **Why:** Real-device testing on Pixel 9a showed that a hovering Stop pill clutters the screen and competes visually with the app underneath (and duplicates the native Accessibility shortcut). Relying on automatic goal completion plus sheet-based Stop keeps the screen clean while preserving 100% pass-through tapping.
 - **Jury Talking Point:** "Showhow draws zero floating buttons over your apps—just one completely non-touchable highlight ring and hint card that finishes automatically the moment you complete the task."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/Overlay.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt` (`isSessionActive`), `android/app/src/main/java/app/showhow/ListenSheetActivity.kt`.
+
+## DEC-021 — Non-Serializable Sanitizer Audit Trail (`AuditEntry`)
+- **Date:** 2026-12-10
+- **Category:** Privacy & Masking / Architecture
+- **Decision:** Add `Sanitizer.sanitizeWithAudit(screen)` returning `AuditedResult(result, audit: List<AuditEntry>)` covering every element in the snapshot (`seen = kept + masked + dropped`). `AuditEntry` holds raw screen text and masked span ranges in memory, is explicitly **not** `@Serializable`, and must never be passed to any network-layer type. `Sanitizer.sanitize()` delegates directly to `sanitizeWithAudit()`.
+- **Why:** Users and developers need element-by-element proof of what was kept, masked, or dropped and which rule fired, without risking accidental serialization of raw screen text to future cloud layers.
+- **Jury Talking Point:** "Every decision our sanitizer makes leaves an in-memory receipt showing the exact rule that ran—and that receipt is non-serializable by type so raw screen text can never accidentally cross the network boundary."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/sanitizer/Audit.kt`, `android/app/src/main/java/app/showhow/sanitizer/Sanitizer.kt`.
+
+## DEC-022 — Screen-Level Blocks (`BLOCKED_SCREENS`) Shared Across Sanitizer and StepEngine
+- **Date:** 2026-12-10
+- **Category:** Security / Privacy & Masking
+- **Decision:** Add `AppLists.BLOCKED_SCREENS` (`ScreenBlock(packageName, anchor: ElementMatcher, reason)`) and a single shared `AppLists.blockReason(screen)` helper used by both `Sanitizer` and `JsonFlowSource`. Leave the initial DigiLocker document-viewer rule commented out with `NEEDS CLARIFICATION` until its package ID and `SHOWHOW_TREE` anchor are confirmed on device.
+- **Why:** Some apps (such as DigiLocker) are safe to navigate up to a document list, but must be blocked once a sensitive document is open. Sharing one helper prevents the sanitizer and offline step engine from ever disagreeing.
+- **Jury Talking Point:** "Showhow can block not just entire banking apps, but individual sensitive screens—like a DigiLocker document viewer—using the exact same check in both our guide engine and sanitizer."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/sanitizer/AppLists.kt`, `android/app/src/main/java/app/showhow/JsonFlowSource.kt`, `android/app/src/main/java/app/showhow/sanitizer/Sanitizer.kt`.
+
+## DEC-023 — Release-Shipping "What Showhow Sends" Transparency UI & "Check This Screen"
+- **Date:** 2026-12-10
+- **Category:** User Flow / Privacy & Masking
+- **Decision:** Ship `SendsActivity` in all builds (including release), backed by an in-memory ring buffer (`SendLog`, max 20 entries, cleared when the service stops), plus a **"यह स्क्रीन जाँचें / Check this screen"** button on `ListenSheetActivity` that closes the sheet, snapshots the underlying app, and opens `SendsActivity` on that entry. The Copy button copies only `payloadJson` (never raw text).
+- **Why:** Trust with older users, families, and judges requires live on-phone proof of what Showhow sees and redacts—even before any network layer exists.
+- **Jury Talking Point:** "Anyone can tap 'Check this screen' over WhatsApp or Settings right on the phone and see the exact cleaned JSON side-by-side with what was hidden—and the Copy button only ever copies the cleaned payload."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/SendsActivity.kt`, `android/app/src/main/java/app/showhow/sanitizer/SendLog.kt`, `android/app/src/main/java/app/showhow/ListenSheetActivity.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt`.
+
+## DEC-024 — Debug-Only Logcat-Chunk Trajectory Capture (Preserving Zero Bytes on Disk)
+- **Date:** 2026-12-10
+- **Category:** Privacy & Masking / Data Storage
+- **Decision:** In debug builds only (`BuildConfig.DEBUG` + R8 log stripping), "Record task" emits `meta`, `screen`, and `click` records as gzip+base64 chunks (`<= 3000` chars) to `SHOWHOW_CAPTURE` logcat, reassembled over USB by `evals/tools/pull_captures.py` into `evals/fixtures/private/`.
+- **Why:** Collecting real screen trajectories for evals without writing a single byte to phone storage preserves DEC-003/DEC-011's zero-bytes-on-disk guarantee and ensures release builds contain zero capture code.
+- **Jury Talking Point:** "Even our developer recording tool writes zero files to the phone—it streams compressed chunks over USB debug logcat and is stripped completely from release builds."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/CaptureLog.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt`, `evals/tools/pull_captures.py`.
+
+## DEC-025 — Fail-Closed Canary Leak Scan in `:app:sanitizerReport`
+- **Date:** 2026-12-10
+- **Category:** Privacy & Masking / Architecture
+- **Decision:** Run `./gradlew :app:sanitizerReport` on the JVM using the real Kotlin `Sanitizer` over `evals/fixtures/{private,public}`, checking `*.expect.json` assertions and scanning every `*.sanitized.json` against `evals/fixtures/private/canaries.txt` (case-insensitive, normalized phone digits, and 4+ char name tokens). Any unexpected leak or canary hit fails the task with a non-zero exit (never allowlisted).
+- **Why:** Porting the sanitizer to Python would create drift, and allowlisting canary hits hides real leaks. Running the actual Kotlin sanitizer and failing closed makes every leak visible before Spec 03 enables network calls.
+- **Jury Talking Point:** "Our leak check runs the exact same Kotlin sanitizer code that ships on the phone against the developer's own real secrets—and fails the build if even a single digit or 4-letter name token slips through."
+- **Implementation Anchor:** `android/app/build.gradle.kts`, `android/app/src/test/java/app/showhow/SanitizerReportRunner.kt`, `.github/workflows/ci.yml`.
+
+## DEC-026 — Coordinate-Based Screen Wireframe in "What Showhow Sends" (Zero Pixels Captured)
+- **Date:** 2026-12-10
+- **Category:** Privacy & Masking / User Flow
+- **Decision:** Add a 3rd **"लेआउट / Layout"** tab to `SendsActivity` that renders a scaled 2D wireframe of the underlying screen using `AuditEntry.bounds` (`Rect4`), showing kept elements in green, masked items (`<ITEM_1>`, `<NUMBER>`, etc.) as blurred amber blocks (with a raw/blur toggle), and optional dropped outlines—without ever calling `takeScreenshot()` or capturing pixels. Also keep `<ITEM_n>` opaque to the cloud planner (human-in-the-loop contact selection, with optional on-device matching deferred to Spec 03+).
+- **Why:** Real-device testing on Pixel 9a showed that a flat JSON/text list of `<ITEM_1>..<ITEM_n>` makes it harder to visualize what Showhow redacted on a real WhatsApp screen. Using existing accessibility `Rect4` bounds gives an instant visual "screen with blurred names" proof while preserving our zero-screenshot, zero-pixel privacy model.
+- **Jury Talking Point:** "Showhow can visually show you the exact WhatsApp screen with every contact row blurred out—without ever taking a screenshot or touching a single pixel."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/sanitizer/Audit.kt` (`bounds`), `android/app/src/main/java/app/showhow/SendsActivity.kt` (`LayoutWireframeTab`).
