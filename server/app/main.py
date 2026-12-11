@@ -3,11 +3,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from fastapi import FastAPI
+from fastapi import FastAPI, File, Form, UploadFile
 from pydantic import BaseModel, Field
 
-from .config import ProviderConfig, RegistryConfig, load_registry, resolve_planner_dir
+from .config import ProviderConfig, RegistryConfig, SttProviderConfig, load_registry, resolve_planner_dir
 from .planner import Contract, run_intent, run_step
+from .voice import MAX_STT_BYTES, run_stt
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -30,6 +31,7 @@ def create_app(
     registry: RegistryConfig | None = None,
     contract: Contract | None = None,
     http_client_factory: Callable[[ProviderConfig], Any] | None = None,
+    stt_client_factory: Callable[[SttProviderConfig], Any] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Showhow server")
 
@@ -83,6 +85,22 @@ def create_app(
             device=body.device,
             provider_override=body.provider,
             http_client_factory=http_client_factory,
+        )
+
+    @app.post("/v1/stt")
+    async def post_stt(
+        file: UploadFile = File(...),
+        lang_hint: str | None = Form(None),
+        provider: str | None = Form(None),
+    ) -> dict[str, Any]:
+        audio_bytes = await file.read(MAX_STT_BYTES + 1)
+        return run_stt(
+            get_registry(),
+            audio_bytes=audio_bytes,
+            filename=file.filename or "speech.wav",
+            lang_hint=lang_hint,
+            provider_override=provider,
+            http_client_factory=stt_client_factory,
         )
 
     return app

@@ -39,3 +39,19 @@ base_url = "http://host.docker.internal:11434/v1"
 model = "gemma3:4b"
 json_mode = "json_schema"
 timeout_s = 8.0
+
+# Speech-to-text providers (Spec 04).
+# Confirmed against Sarvam STT docs: POST https://api.sarvam.ai/speech-to-text
+# with saaras:v4, mode="codemix", language_code="unknown" for Hindi/English mixing.
+[stt]
+default = "sarvam"
+fallback = []
+
+[stt.sarvam]
+name = "sarvam"
+url = "https://api.sarvam.ai/speech-to-text"
+model = "saaras:v4"
+mode = "codemix"
+language_code = "unknown"
+api_key_env = "SARVAM_API_KEY"
+timeout_s = 8.0

@@ -9,9 +9,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import ProviderConfig, RegistryConfig, load_registry
+from app.config import ProviderConfig, RegistryConfig, SttProviderConfig, SttRegistryConfig, load_registry
 from app.main import create_app
 from app.planner import Contract
+from app.voice import MAX_STT_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLANNER_DIR = REPO_ROOT / "planner"
@@ -261,3 +262,115 @@ def test_provider_error_and_fallback() -> None:
         json={"masked_text": "अक्षर बड़े करो", "flows": SAMPLE_FLOWS, "provider": "fake"},
     )
     assert resp2.json()["error"] == "provider_error"
+
+
+class FakeSttProvider:
+    """In-process HTTP transport for deterministic /v1/stt tests."""
+
+    def __init__(self, responses: list[dict[str, Any]]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+
+    def make_client(self, timeout_s: float) -> httpx.Client:
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.calls.append({"url": str(request.url), "bytes": len(request.content)})
+            spec = self.responses.pop(0) if self.responses else {"status": 500, "body": {}}
+            if spec.get("timeout"):
+                raise httpx.ReadTimeout("simulated stt timeout", request=request)
+            return httpx.Response(
+                status_code=int(spec.get("status", 200)),
+                json=spec.get("body", {}),
+                request=request,
+            )
+
+        return httpx.Client(transport=httpx.MockTransport(handler), timeout=timeout_s)
+
+
+def _make_stt_client(fakes: dict[str, FakeSttProvider], timeout_s: float = 2.0) -> TestClient:
+    stt_providers = {
+        name: SttProviderConfig(
+            name=name,
+            url=f"http://fake-{name}.local/speech-to-text",
+            model="saaras:v4",
+            mode="codemix",
+            language_code="unknown",
+            api_key_env=None,
+            timeout_s=timeout_s,
+        )
+        for name in fakes
+    }
+    names = list(fakes.keys())
+    registry = RegistryConfig(
+        default="",
+        fallback=[],
+        providers={},
+        stt=SttRegistryConfig(default=names[0], fallback=names, providers=stt_providers),
+    )
+    app = create_app(
+        registry=registry,
+        contract=Contract.load(PLANNER_DIR),
+        stt_client_factory=lambda cfg: fakes[cfg.name].make_client(cfg.timeout_s),
+    )
+    return TestClient(app)
+
+
+def test_stt_valid_and_no_audio_or_transcript_logged(caplog: pytest.LogCaptureFixture) -> None:
+    canary_transcript = "CANARY_TRANSCRIPT_FONT_BADA_7731"
+    canary_audio = b"RIFF\x24\x00\x00\x00WAVEfmt CANARY_AUDIO_BYTES_5512"
+    fake = FakeSttProvider(
+        [{"status": 200, "body": {"transcript": canary_transcript, "language_code": "hi-IN"}}]
+    )
+    client = _make_stt_client({"sarvam": fake})
+    with caplog.at_level(logging.DEBUG, logger="showhow.server"):
+        resp = client.post(
+            "/v1/stt",
+            files={"file": ("speech.wav", canary_audio, "audio/wav")},
+            data={"lang_hint": "unknown"},
+        )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["provider"] == "sarvam"
+    assert env["model"] == "saaras:v4"
+    assert env["result"] == {"text": canary_transcript, "lang": "hi-IN"}
+    assert env["latency_ms"] >= 0
+
+    all_logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert canary_transcript not in all_logs
+    assert "CANARY_AUDIO_BYTES" not in all_logs
+    assert f"text_len={len(canary_transcript)}" in all_logs
+    assert "valid=true" in all_logs
+
+
+def test_stt_rejects_oversized_and_handles_timeout_and_errors() -> None:
+    fake = FakeSttProvider(
+        [
+            {"timeout": True},
+            {"status": 502, "body": {"error": "upstream down"}},
+        ]
+    )
+    client = _make_stt_client({"sarvam": fake})
+
+    # > 1 MiB rejected before calling provider
+    too_big = b"0" * (MAX_STT_BYTES + 10)
+    resp_big = client.post("/v1/stt", files={"file": ("big.wav", too_big, "audio/wav")})
+    assert resp_big.status_code == 200
+    assert resp_big.json()["error"] == "too_large"
+    assert len(fake.calls) == 0
+
+    # Timeout
+    resp_to = client.post("/v1/stt", files={"file": ("a.wav", b"RIFF1234", "audio/wav")})
+    assert resp_to.json()["error"] == "timeout"
+
+    # Provider 502
+    resp_err = client.post("/v1/stt", files={"file": ("a.wav", b"RIFF1234", "audio/wav")})
+    assert resp_err.json()["error"] == "provider_error"
+
+
+def test_providers_toml_loads_stt_section() -> None:
+    reg = load_registry(REPO_ROOT / "server" / "providers.toml")
+    assert reg.stt is not None
+    assert reg.stt.default == "sarvam"
+    assert "sarvam" in reg.stt.providers
+    assert reg.stt.providers["sarvam"].model == "saaras:v4"
+    assert reg.stt.providers["sarvam"].mode == "codemix"

@@ -26,10 +26,52 @@ class ProviderConfig:
 
 
 @dataclass(frozen=True)
+class SttProviderConfig:
+    name: str
+    url: str
+    model: str
+    mode: str
+    language_code: str
+    api_key_env: str | None
+    timeout_s: float
+
+    def api_key(self) -> str | None:
+        if not self.api_key_env:
+            return None
+        val = os.environ.get(self.api_key_env, "").strip()
+        return val or None
+
+    def is_usable(self) -> bool:
+        return self.api_key_env is None or self.api_key() is not None
+
+
+@dataclass(frozen=True)
+class SttRegistryConfig:
+    default: str
+    fallback: list[str]
+    providers: dict[str, SttProviderConfig]
+
+    def candidate_chain(self, requested: str | None) -> list[SttProviderConfig]:
+        if requested:
+            cfg = self.providers.get(requested)
+            return [cfg] if (cfg and cfg.is_usable()) else []
+        ordered: list[str] = []
+        for name in [self.default, *self.fallback]:
+            if name and name not in ordered:
+                ordered.append(name)
+        return [
+            self.providers[name]
+            for name in ordered
+            if name in self.providers and self.providers[name].is_usable()
+        ]
+
+
+@dataclass(frozen=True)
 class RegistryConfig:
     default: str
     fallback: list[str]
     providers: dict[str, ProviderConfig]
+    stt: SttRegistryConfig | None = None
 
     def usable_providers(self) -> list[ProviderConfig]:
         return [p for p in self.providers.values() if p.is_usable()]
@@ -83,8 +125,32 @@ def load_registry(path: Path | None = None) -> RegistryConfig:
             timeout_s=float(tbl.get("timeout_s", 6.0)),
         )
 
+    stt_raw = raw.get("stt")
+    stt_reg: SttRegistryConfig | None = None
+    if isinstance(stt_raw, dict):
+        stt_providers: dict[str, SttProviderConfig] = {}
+        for key, tbl in stt_raw.items():
+            if not isinstance(tbl, dict):
+                continue
+            name = str(tbl.get("name", key))
+            stt_providers[name] = SttProviderConfig(
+                name=name,
+                url=str(tbl["url"]),
+                model=str(tbl["model"]),
+                mode=str(tbl.get("mode", "codemix")),
+                language_code=str(tbl.get("language_code", "unknown")),
+                api_key_env=str(tbl["api_key_env"]) if tbl.get("api_key_env") else None,
+                timeout_s=float(tbl.get("timeout_s", 8.0)),
+            )
+        stt_reg = SttRegistryConfig(
+            default=str(stt_raw.get("default", "")),
+            fallback=[str(x) for x in stt_raw.get("fallback", [])],
+            providers=stt_providers,
+        )
+
     return RegistryConfig(
         default=str(raw.get("default", "")),
         fallback=[str(x) for x in raw.get("fallback", [])],
         providers=providers,
+        stt=stt_reg,
     )
