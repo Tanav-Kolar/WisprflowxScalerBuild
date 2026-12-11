@@ -1,0 +1,311 @@
+package app.showhow.net
+
+import app.showhow.BuildConfig
+import app.showhow.sanitizer.Destination
+import app.showhow.sanitizer.SanitizedScreen
+import app.showhow.sanitizer.SendLog
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+
+@Serializable
+data class BilingualSummary(
+    val hi: String,
+    val en: String,
+)
+
+@Serializable
+data class TriggersSummary(
+    val hi: List<String> = emptyList(),
+    val en: List<String> = emptyList(),
+)
+
+@Serializable
+data class FlowSummary(
+    val id: String,
+    val title: BilingualSummary,
+    val triggers: TriggersSummary,
+)
+
+@Serializable
+data class IntentRequest(
+    @SerialName("masked_text") val maskedText: String,
+    val flows: List<FlowSummary>,
+)
+
+@Serializable
+data class StepHistoryEntry(
+    @SerialName("hint_en") val hintEn: String,
+    @SerialName("changed_as_expected") val changedAsExpected: Boolean,
+)
+
+@Serializable
+data class StepRequest(
+    val goal: String,
+    val history: List<StepHistoryEntry>,
+    val screen: SanitizedScreen,
+    val device: String? = null,
+)
+
+@Serializable
+data class ProviderInfo(
+    val name: String,
+    val model: String,
+    @SerialName("timeout_s") val timeoutS: Double = 6.0,
+)
+
+@Serializable
+data class ProvidersResponse(
+    val default: String? = null,
+    val fallback: List<String> = emptyList(),
+    val providers: List<ProviderInfo> = emptyList(),
+)
+
+data class ServerEnvelope(
+    val result: JsonObject?,
+    val error: String?,
+    val provider: String,
+    val model: String,
+    val latencyMs: Long,
+    val tokensIn: Int,
+    val tokensOut: Int,
+)
+
+@Serializable
+private data class IntentWireBody(
+    @SerialName("masked_text") val maskedText: String,
+    val flows: List<FlowSummary>,
+    val provider: String? = null,
+)
+
+@Serializable
+private data class StepWireBody(
+    val goal: String,
+    val history: List<StepHistoryEntry>,
+    val screen: SanitizedScreen,
+    val device: String? = null,
+    val provider: String? = null,
+)
+
+/**
+ * The ONLY code in the app allowed to open a network connection (enforced by CI).
+ *
+ * Public methods accept strictly typed sanitized inputs ([IntentRequest], [StepRequest]).
+ * There is intentionally NO overload that accepts a raw ScreenSnapshot, AuditEntry, or arbitrary string payload.
+ */
+object Egress {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    @Volatile
+    private var debugOverrideBaseUrl: String? = null
+
+    /** Effective server base URL. Debug builds may override in memory; release always uses BuildConfig. */
+    var baseUrl: String
+        get() = (if (BuildConfig.DEBUG) debugOverrideBaseUrl else null) ?: BuildConfig.SERVER_BASE_URL
+        set(value) {
+            if (BuildConfig.DEBUG) {
+                debugOverrideBaseUrl = value.trim().trimEnd('/').ifEmpty { null }
+            }
+        }
+
+    fun fetchProviders(timeoutMs: Int = 3000): ProvidersResponse? {
+        return try {
+            val conn = openConnection("${baseUrl.trimEnd('/')}/v1/providers", "GET", timeoutMs)
+            try {
+                if (conn.responseCode !in 200..299) return null
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                json.decodeFromString(ProvidersResponse.serializer(), raw)
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun sendIntent(
+        req: IntentRequest,
+        provider: String? = null,
+        timeoutMs: Int = 5000,
+    ): ServerEnvelope {
+        val bodyJson = json.encodeToString(
+            IntentWireBody.serializer(),
+            IntentWireBody(maskedText = req.maskedText, flows = req.flows, provider = provider),
+        )
+        val env = postJson(
+            path = "/v1/intent",
+            bodyJson = bodyJson,
+            timeoutMs = timeoutMs,
+            requestedProvider = provider,
+        )
+        val kind = env.result?.get("kind")?.jsonPrimitive?.content
+        val summary = buildSummary(env, outcome = kind)
+        SendLog.recordEgress(
+            kind = "intent",
+            packageName = "app.showhow",
+            destination = Destination.SERVER,
+            payloadJson = bodyJson,
+            responseSummary = summary,
+            error = env.error,
+        )
+        return env
+    }
+
+    fun sendStep(
+        req: StepRequest,
+        provider: String? = null,
+        timeoutMs: Int = 6000,
+    ): ServerEnvelope {
+        val bodyJson = json.encodeToString(
+            StepWireBody.serializer(),
+            StepWireBody(
+                goal = req.goal,
+                history = req.history,
+                screen = req.screen,
+                device = req.device,
+                provider = provider,
+            ),
+        )
+        val env = postJson(
+            path = "/v1/step",
+            bodyJson = bodyJson,
+            timeoutMs = timeoutMs,
+            requestedProvider = provider,
+        )
+        val action = env.result?.get("action")?.jsonPrimitive?.content
+        val summary = buildSummary(env, outcome = action)
+        SendLog.recordEgress(
+            kind = "step",
+            packageName = req.screen.app,
+            destination = Destination.SERVER,
+            payloadJson = bodyJson,
+            responseSummary = summary,
+            error = env.error,
+        )
+        return env
+    }
+
+    private fun buildSummary(env: ServerEnvelope, outcome: String?): String {
+        val parts = mutableListOf<String>()
+        if (env.provider.isNotEmpty()) parts.add(env.provider)
+        if (env.latencyMs > 0) parts.add("${env.latencyMs} ms")
+        if (!outcome.isNullOrEmpty()) parts.add(outcome)
+        if (!env.error.isNullOrEmpty()) parts.add("error=${env.error}")
+        return parts.joinToString(" · ")
+    }
+
+    private fun postJson(
+        path: String,
+        bodyJson: String,
+        timeoutMs: Int,
+        requestedProvider: String?,
+    ): ServerEnvelope {
+        val startNs = System.nanoTime()
+        return try {
+            val conn = openConnection("${baseUrl.trimEnd('/')}$path", "POST", timeoutMs)
+            try {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.outputStream.use { out ->
+                    out.write(bodyJson.toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                if (code !in 200..299) {
+                    return ServerEnvelope(
+                        result = null,
+                        error = "provider_error",
+                        provider = requestedProvider.orEmpty(),
+                        model = "",
+                        latencyMs = elapsedMs,
+                        tokensIn = 0,
+                        tokensOut = 0,
+                    )
+                }
+                parseEnvelope(raw, elapsedMs, requestedProvider)
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: SocketTimeoutException) {
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            ServerEnvelope(
+                result = null,
+                error = "timeout",
+                provider = requestedProvider.orEmpty(),
+                model = "",
+                latencyMs = elapsedMs,
+                tokensIn = 0,
+                tokensOut = 0,
+            )
+        } catch (_: IOException) {
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            ServerEnvelope(
+                result = null,
+                error = "provider_error",
+                provider = requestedProvider.orEmpty(),
+                model = "",
+                latencyMs = elapsedMs,
+                tokensIn = 0,
+                tokensOut = 0,
+            )
+        }
+    }
+
+    private fun openConnection(urlString: String, method: String, timeoutMs: Int): HttpURLConnection {
+        val conn = URL(urlString).openConnection() as HttpURLConnection
+        conn.requestMethod = method
+        conn.connectTimeout = timeoutMs
+        conn.readTimeout = timeoutMs
+        conn.setRequestProperty("Accept", "application/json")
+        return conn
+    }
+
+    private fun parseEnvelope(raw: String, fallbackLatencyMs: Long, requestedProvider: String?): ServerEnvelope {
+        return try {
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val resultEl = obj["result"]
+            val resultObj = if (resultEl is JsonObject) resultEl else null
+            val errorStr = obj["error"]?.jsonPrimitive?.takeIf { it.isString }?.content
+            val provider = obj["provider"]?.jsonPrimitive?.content ?: requestedProvider.orEmpty()
+            val model = obj["model"]?.jsonPrimitive?.content ?: ""
+            val latencyMs = obj["latency_ms"]?.jsonPrimitive?.longOrNull ?: fallbackLatencyMs
+            val tokensObj = obj["tokens"] as? JsonObject
+            val tokensIn = tokensObj?.get("in")?.jsonPrimitive?.intOrNull ?: 0
+            val tokensOut = tokensObj?.get("out")?.jsonPrimitive?.intOrNull ?: 0
+            ServerEnvelope(
+                result = resultObj,
+                error = errorStr,
+                provider = provider,
+                model = model,
+                latencyMs = latencyMs,
+                tokensIn = tokensIn,
+                tokensOut = tokensOut,
+            )
+        } catch (_: Exception) {
+            ServerEnvelope(
+                result = null,
+                error = "invalid",
+                provider = requestedProvider.orEmpty(),
+                model = "",
+                latencyMs = fallbackLatencyMs,
+                tokensIn = 0,
+                tokensOut = 0,
+            )
+        }
+    }
+}

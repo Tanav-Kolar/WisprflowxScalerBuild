@@ -41,10 +41,20 @@ class Overlay(
         guideView?.setState(targetBounds = bounds, hi = hint.hi, en = hint.en)
     }
 
-    fun showMessage(hi: String, en: String) {
+    fun showMessage(hi: String, en: String, preserveRing: Boolean = false) {
         mainHandler.removeCallbacks(hideAfterDone)
         ensureGuideWindow()
-        guideView?.setState(targetBounds = null, hi = hi, en = en)
+        val bounds = if (preserveRing) guideView?.currentBounds() else null
+        guideView?.setState(targetBounds = bounds, hi = hi, en = en)
+    }
+
+    fun showSay(hint: Hint, autoHide: Boolean) {
+        mainHandler.removeCallbacks(hideAfterDone)
+        ensureGuideWindow()
+        guideView?.setState(targetBounds = null, hi = hint.hi, en = hint.en)
+        if (autoHide) {
+            mainHandler.postDelayed(hideAfterDone, 4_000L)
+        }
     }
 
     fun showDoneAndAutoHide() {
@@ -142,6 +152,8 @@ class Overlay(
         private var targetBounds: Rect4? = null
         private var hiText: String = ""
         private var enText: String = ""
+
+        fun currentBounds(): Rect4? = targetBounds
         private var pulseScale: Float = 1f
         private val windowOrigin = IntArray(2)
         private val ringRect = RectF()

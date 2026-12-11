@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://showhow.app/schemas/intent.schema.json",
+  "title": "Showhow Intent Output",
+  "contractVersion": 1,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "flow_id", "goal", "lang", "confidence"],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": ["flow", "open_goal", "refuse", "unclear"]
+    },
+    "flow_id": {
+      "type": ["string", "null"]
+    },
+    "goal": {
+      "type": ["string", "null"],
+      "maxLength": 80
+    },
+    "lang": {
+      "type": "string",
+      "enum": ["hi", "en", "mixed"]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    }
+  }
+}

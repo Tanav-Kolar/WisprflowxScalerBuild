@@ -13,8 +13,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Boundaries (the app never acts for the user, never uses the network)
-        run: "! grep -rn -E 'performAction|dispatchGesture|SYSTEM_ALERT_WINDOW|INTERNET' android/app/src/main"
+      - name: Boundaries (the app never acts for the user, never uses SYSTEM_ALERT_WINDOW)
+        run: "! grep -rn -E 'performAction|dispatchGesture|SYSTEM_ALERT_WINDOW' android/app/src/main"
+      - name: Egress choke point (network APIs only allowed inside app/showhow/net/)
+        run: "! grep -rn -E 'HttpURLConnection|java\\.net\\.URL\\(|\\bSocket\\b|openConnection' android/app/src/main --exclude-dir=net"
       - name: Privacy (private fixtures, canaries, raw audits, and private report are never tracked)
         run: |
           test -z "$(git ls-files 'evals/fixtures/private/**' '*canaries.txt' '*sanitizer-report.private.html' '*.audit.json')"
@@ -38,4 +40,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - working-directory: server
+        run: |
+          pip install -r requirements.txt pytest httpx
+          PYTHONPATH=. pytest -v
       - run: docker build server

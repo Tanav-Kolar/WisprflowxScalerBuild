@@ -30,7 +30,7 @@ This document records every major/pivotal decision made across security, privacy
 - **Decision:** Set `android:allowBackup="false"` in the manifest, make zero network calls in the skeleton (enforced in CI), and persist **only** the floating bubble's side and Y-coordinate on disk. No screen content, user profile, or debug flags are stored on disk.
 - **Why:** An accessibility app sees sensitive personal and financial screens. Minimizing stored state and disabling automatic backup ensures nothing sensitive can leak via ADB backup or Google Drive cloud backup.
 - **Jury Talking Point:** "Showhow disables cloud/ADB backups and stores zero user or screen data on disk — after DEC-011 removed the custom bubble, it literally writes nothing to disk at all."
-- **Implementation Anchor:** `android/app/src/main/AndroidManifest.xml` (`allowBackup="false"`), `.github/workflows/ci.yml` (blocks `INTERNET` for Spec 00). *(Originally also anchored in `Prefs.kt`, removed in DEC-011.)*
+- **Implementation Anchor:** `android/app/src/main/AndroidManifest.xml` (`allowBackup="false"`), `.github/workflows/ci.yml` *(CI `INTERNET` ban superseded by DEC-027; `allowBackup="false"` and zero-bytes-on-disk still enforced)*. *(Originally also anchored in `Prefs.kt`, removed in DEC-011.)*
 
 ## DEC-004 — Multi-Modal Accessible Entry Points (Non-Destructive Shortcuts) *(Superseded by DEC-011)*
 - **Date:** 2026-12-09
@@ -217,3 +217,82 @@ This document records every major/pivotal decision made across security, privacy
 - **Why:** Real-device testing on Pixel 9a showed that a flat JSON/text list of `<ITEM_1>..<ITEM_n>` makes it harder to visualize what Showhow redacted on a real WhatsApp screen. Using existing accessibility `Rect4` bounds gives an instant visual "screen with blurred names" proof while preserving our zero-screenshot, zero-pixel privacy model.
 - **Jury Talking Point:** "Showhow can visually show you the exact WhatsApp screen with every contact row blurred out—without ever taking a screenshot or touching a single pixel."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/sanitizer/Audit.kt` (`bounds`), `android/app/src/main/java/app/showhow/SendsActivity.kt` (`LayoutWireframeTab`).
+
+## DEC-027 — Opening `INTERNET` Behind the Single `Egress` Choke Point (Supersedes CI `INTERNET` Ban)
+- **Date:** 2026-12-10
+- **Category:** Security / Architecture
+- **Decision:** Add `android.permission.INTERNET` to `AndroidManifest.xml` with `network_security_config.xml` restricting cleartext traffic strictly to `127.0.0.1` and `localhost`, remove `INTERNET` from the CI ban list, and replace it with a CI check failing if `HttpURLConnection`, `java.net.URL(`, `Socket`, or `openConnection` appears anywhere outside `android/app/src/main/java/app/showhow/net/`.
+- **Why:** Spec 03 introduces model-assisted planning over HTTP, which requires `INTERNET`. Replacing the blanket `INTERNET` ban with a directory-scoped network API check guarantees no future feature or accidental helper can bypass the sanitized egress path.
+- **Jury Talking Point:** "Opening the internet didn't open a backdoor: our CI build fails if any network call is written anywhere outside one single file (`net/Egress.kt`), and cleartext HTTP is locked strictly to localhost over USB."
+- **Implementation Anchor:** `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/xml/network_security_config.xml`, `android/app/src/main/java/app/showhow/net/Egress.kt`, `.github/workflows/ci.yml`.
+
+## DEC-028 — Compile-Time Typed Egress as the Privacy Guarantee
+- **Date:** 2026-12-10
+- **Category:** Privacy & Masking / Security
+- **Decision:** `Egress.sendIntent` and `Egress.sendStep` accept only strictly typed sanitized models (`IntentRequest(maskedText, flows)` and `StepRequest(goal, history, SanitizedScreen)`), with zero overloads accepting `ScreenSnapshot`, `AuditEntry`, or arbitrary strings, and every call is automatically logged in `SendLog` (`Destination.SERVER` or `Destination.ON_DEVICE`).
+- **Why:** Relying on callers to remember to sanitize before sending is error-prone. Enforcing sanitized types at the compiler boundary makes it impossible to pass a raw `ScreenSnapshot` or `AuditEntry` into `Egress`.
+- **Jury Talking Point:** "In Showhow, leaking raw screen text to the internet isn't just against policy—it's a compile error. Our network layer literally cannot accept an unsanitized screen."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/net/Egress.kt`, `android/app/src/main/java/app/showhow/sanitizer/SendLog.kt`.
+
+## DEC-029 — Thin Python Server as Key Holder and OpenAI-Compatible Model Switch
+- **Date:** 2026-12-10
+- **Category:** Security / Architecture
+- **Decision:** Keep all cloud API keys (`GEMINI_API_KEY`, `SARVAM_API_KEY`, `OPENROUTER_API_KEY`) strictly in server environment variables, route every provider (`gemini`, `sarvam`, `openrouter`, `ollama`) through one `openai` Python client path configured by `server/providers.toml`, validate every reply against `jsonschema` with at most one repair retry, and never log request or response bodies.
+- **Why:** Shipping API keys in an APK leaks them immediately, and integrating separate SDKs per provider duplicates validation and error handling. A single OpenAI-compatible path with `providers.toml` lets us swap Indian-language, cloud, and local models with zero app changes.
+- **Jury Talking Point:** "API keys never touch the phone, the server never logs a single user screen or message body, and we can switch between Gemini, Sarvam, OpenRouter, and local Ollama from one config file."
+- **Implementation Anchor:** `server/providers.toml`, `server/app/config.py`, `server/app/planner.py`, `server/app/main.py`, `server/tests/test_server.py`.
+
+## DEC-030 — Single-Source Shared Planner Contract (`/planner`)
+- **Date:** 2026-12-10
+- **Category:** Architecture
+- **Decision:** Maintain `intent.prompt.md`, `intent.schema.json`, `step.prompt.md`, and `step.schema.json` (`"contractVersion": 1`) in `/planner`, mounted read-only into the server container (`/planner`), into Android APK assets (excluding `README.md` via `ignoreAssetsPattern`), and loaded directly by `/evals`.
+- **Why:** Duplicating prompts or JSON schemas across Android, Python server, and evals causes silent drift. Mounting one folder guarantees that every runtime and eval validates the exact same schema and prompt rules.
+- **Jury Talking Point:** "The Android app, the server, and our evaluation suite all read the exact same prompt and JSON schema files from one folder—zero drift."
+- **Implementation Anchor:** `planner/intent.prompt.md`, `planner/intent.schema.json`, `planner/step.prompt.md`, `planner/step.schema.json`, `server/docker-compose.yml`, `android/app/build.gradle.kts`.
+
+## DEC-031 — App-Side Resilience Chain, Circuit Breaker, and Confidence Floor
+- **Date:** 2026-12-10
+- **Category:** Architecture / User Flow
+- **Decision:** Wrap every model call in `Resilient` with client timeouts (provider timeout + 1s; intent 5s, step 6s), ordered fallback (`selected → server:auto → on-device` skipping duplicates), a 2-failure session circuit breaker, a `0.5` confidence floor (`unclear`/`unsure`), and ring preservation on failure/wait.
+- **Why:** Older users should never see HTTP error dialogs or watch their highlight ring disappear mid-task when mobile networks hiccup. Degrading gracefully to plain-language "try scrolling" or keeping the existing ring keeps guidance calm and predictable.
+- **Jury Talking Point:** "Even if you unplug the server mid-session, Showhow never crashes or wipes the ring on screen—it fails over automatically and degrades calmly to plain-language guidance."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/model/Resilient.kt`, `android/app/src/main/java/app/showhow/Overlay.kt`.
+
+## DEC-032 — Offline-First Intent Routing (Mask → Local Refusal → Local Flow → Model)
+- **Date:** 2026-12-10
+- **Category:** Privacy & Masking / User Flow
+- **Decision:** Route every user query through `IntentRouter` in strict order: (1) mask PII via `Sanitizer.maskUserText`, (2) instant offline refusal on OTP/PIN/password/CVV/UPI/payment/agentic keywords, (3) instant offline bundled flow match (full phrase or ≥70% meaningful token overlap), and (4) only then call the model.
+- **Why:** Sensitive requests (like asking about an OTP) and common tasks (like making text bigger) should never incur latency or leave the phone at all. Masking before any check ensures raw digits or UPI IDs never cross the wire even for open goals.
+- **Jury Talking Point:** "Ask for an OTP or 'font bada karna hai' and Showhow responds instantly with zero bytes sent over the internet—only genuinely new requests ever reach a model, and only after PII masking."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/IntentRouter.kt`, `android/app/src/main/java/app/showhow/sanitizer/Sanitizer.kt` (`maskUserText`).
+
+## DEC-033 — Additive `StepDecision.Say` for Refusals and Session Limits
+- **Date:** 2026-12-10
+- **Category:** Architecture / User Flow
+- **Decision:** Add `StepDecision.Say(hint: Hint, endsSession: Boolean)` to `StepSource.kt` so `PlannerSource` can deliver bilingual refusal messages or session-limit notices (15 steps or 3 consecutive `unsure` results) and cleanly terminate the session in `StepEngine` and `ShowhowService`.
+- **Why:** Reusing `NotFound` or `Done` for refusals and step caps would conflate normal completion with safety refusals or bailouts. One additive sealed variant keeps `StepEngine` minimal and pure.
+- **Jury Talking Point:** "Safety refusals and step limits are first-class engine outcomes that cleanly stop the session and explain why in plain Hindi and English."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/StepSource.kt`, `android/app/src/main/java/app/showhow/StepEngine.kt`, `android/app/src/main/java/app/showhow/PlannerSource.kt`.
+
+## DEC-034 — `kotlinx-coroutines-android` Dependency & Part B Deferral of LiteRT-LM
+- **Date:** 2026-12-10
+- **Category:** Architecture
+- **Decision:** Add `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1` (and `kotlinx-coroutines-test` for JVM unit tests) for structured async cancellation in `PlannerSource`, `Resilient`, and `ListenSheetActivity`. Keep `OnDeviceBackend` behind the `ModelBackend` interface marked unavailable in Part A until LiteRT-LM runtime & Pixel 9a Gemma model integration is verified in Part B.
+- **Why:** `PlannerSource` needs reliable cancellation of stale in-flight requests, 600 ms "Looking…" delays, and client timeouts without callback spaghetti. Decoupling Part B (`OnDeviceBackend`) ensures the entire server + app model layer ships green without being blocked by on-device model runtime constraints.
+- **Implementation Anchor:** `android/gradle/libs.versions.toml`, `android/app/build.gradle.kts`, `android/app/src/main/java/app/showhow/model/OnDeviceBackend.kt`.
+
+## DEC-035 — Universal Android Principles + Non-PII Brand/OS Metadata (Passive OEM Navigation Graph on Roadmap)
+- **Date:** 2026-12-11
+- **Category:** Architecture / User Flow / Privacy & Masking
+- **Decision:** Pass only non-PII brand and OS version (`device`, e.g., `"Google / Android 16"` from `Build.MANUFACTURER` and `Build.VERSION.RELEASE` — no serial numbers, device IDs, or user info) in `StepRequest`, paired with three universal Android navigation rules in `planner/step.prompt.md` (parent-category matching across OEMs, Quick Settings / App Drawer gestures from the home screen, and `"Search settings"` fallback). Defer a **Passive OEM Navigation Graph** (which learns anonymous system-menu edges as users naturally navigate, without any onboarding crawl or auto-tapping) to the post-hackathon roadmap.
+- **Why:** Android's sandbox does not expose unopened screens, and Showhow's read-only boundary forbids crawling Settings automatically during onboarding. Asking first-time smartphone users to manually crawl 15 menus during onboarding would cause severe drop-off. Passing generic brand/OS + universal Android principles works on Day 1 across Pixel, Samsung, Xiaomi, OnePlus, Vivo, and Oppo with zero onboarding friction.
+- **Jury Talking Point:** "Showhow generalizes across Samsung, Xiaomi, and Pixel without hardcoding menus or forcing an onboarding crawl: we combine the non-personal phone brand and Android version with universal Android navigation principles today, and passively learn OEM menu graphs as users complete tasks in Phase 2."
+- **Implementation Anchor:** `planner/step.prompt.md`, `android/app/src/main/java/app/showhow/net/Egress.kt` (`StepRequest.device`), `android/app/src/main/java/app/showhow/PlannerSource.kt`, `server/app/main.py`, `server/app/planner.py`.
+
+## DEC-036 — Persisted Body-Free Server Telemetry + Strictly Off-by-Default Local `SHOWHOW_DEV_TRACE`
+- **Date:** 2026-12-11
+- **Category:** Privacy & Masking / Security
+- **Decision:** Persist body-free server telemetry (`timestamp`, `endpoint`, `provider`, `model`, `latency_ms`, `tokens`, `valid`, `error`) to a gitignored `server/logs/telemetry.log`. Keep request/response body logging strictly OFF by default across stdout, CI, and production; allow an explicit local developer opt-in (`SHOWHOW_DEV_TRACE=1` in local `.env`) that writes sanitized request/response JSON to gitignored `server/logs/dev_trace.jsonl` during local prompt tuning only.
+- **Why:** Practice runs and demo benchmarking benefit from persisted latency/provider telemetry, and prompt tuning occasionally needs full sanitized traces — without compromising the default zero-body-logging guarantee enforced by CI (`test_valid_intent_and_no_body_logged`).
+- **Jury Talking Point:** "By default, our server persists only anonymous latency and token telemetry—zero request or response bodies ever touch disk or stdout; full sanitized traces exist only behind an explicit, gitignored local dev flag."
+- **Implementation Anchor:** `server/app/planner.py` (`_record_call_logs`), `server/docker-compose.yml`, `server/.env.example`, `.gitignore` (`server/logs/`).

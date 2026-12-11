@@ -54,4 +54,17 @@
     <string name="sends_back">Back</string>
     <string name="debug_record_task">Record task</string>
     <string name="debug_record_goal">Goal for this recording</string>
+    <string name="debug_server_url">Server URL</string>
+    <string name="debug_model_picker">Model backend</string>
+    <string name="debug_model_auto">Auto (server default + fallback)</string>
+    <string name="debug_model_ondevice">On-device</string>
+    <string name="debug_model_refresh">Refresh providers</string>
+    <string name="sheet_type_placeholder">या यहाँ लिखिए / Or type here</string>
+    <string name="sheet_send">भेजें / Send</string>
+    <string name="sheet_understood">समझा: %1$s\nUnderstood: %2$s</string>
+    <string name="sheet_thinking">समझ रहा हूँ… / Understanding…</string>
+    <string name="refusal_hi">यह कदम आपको खुद करना है। OTP या PIN किसी को न बताएँ, %1$s को भी नहीं।</string>
+    <string name="refusal_en">You must do this step yourself. Never share an OTP or PIN with anyone, including %1$s.</string>
+    <string name="unclear_hi">समझ नहीं आया, फिर से कहिए</string>
+    <string name="unclear_en">I didn\'t understand, please say it again</string>
 </resources>

@@ -26,7 +26,7 @@ class StepEngine(
         val decision = source.next(session, screen)
         session = source.updateSession(session, decision)
         lastDecision = decision
-        if (decision is StepDecision.Done) {
+        if (decision is StepDecision.Done || (decision is StepDecision.Say && decision.endsSession)) {
             isActive = false
         }
         return decision
@@ -38,7 +38,7 @@ class StepEngine(
         val decision = source.onInteraction(session, screen, interaction) ?: return null
         session = source.updateSession(session, decision)
         lastDecision = decision
-        if (decision is StepDecision.Done) {
+        if (decision is StepDecision.Done || (decision is StepDecision.Say && decision.endsSession)) {
             isActive = false
         }
         return decision

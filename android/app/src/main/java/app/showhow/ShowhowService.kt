@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -12,9 +13,14 @@ import android.view.accessibility.AccessibilityEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.showhow.model.ModelRegistry
 import app.showhow.sanitizer.SanitizeResult
 import app.showhow.sanitizer.Sanitizer
 import app.showhow.sanitizer.SendLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 /** Read-only: this service never executes actions or gestures on the user's behalf. */
 class ShowhowService : AccessibilityService() {
@@ -22,6 +28,7 @@ class ShowhowService : AccessibilityService() {
         private const val ENGINE_TAG = "SHOWHOW_ENGINE"
         private const val SANITIZED_TAG = "SHOWHOW_SANITIZED"
         private const val SETTLE_DELAY_MS = 150L
+        private const val PLANNER_SETTLE_DELAY_MS = 350L
         private const val START_DELAY_MS = 250L
         private const val CHECK_SCREEN_DELAY_MS = 300L
         private const val CHECK_SCREEN_RETRY_MS = 150L
@@ -67,6 +74,13 @@ class ShowhowService : AccessibilityService() {
             return true
         }
 
+        /** Starts a model-driven planner session for an open goal. Returns false if service is not connected. */
+        fun startPlannerGoal(goal: String): Boolean {
+            val service = instance ?: return false
+            service.beginPlannerSession(goal)
+            return true
+        }
+
         fun stopSession() {
             instance?.endSession()
         }
@@ -83,6 +97,8 @@ class ShowhowService : AccessibilityService() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var activePlanner: PlannerSource? = null
     private val volumeDown = VolumePressCounter()
     private val buttonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
         override fun onClicked(controller: AccessibilityButtonController) = openSheet()
@@ -148,7 +164,8 @@ class ShowhowService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             -> {
                 if (activeEngine != null || (BuildConfig.DEBUG && (logSanitized || recordTask))) {
-                    scheduleSettle(SETTLE_DELAY_MS)
+                    val delay = if (activePlanner != null) PLANNER_SETTLE_DELAY_MS else SETTLE_DELAY_MS
+                    scheduleSettle(delay)
                 }
             }
         }
@@ -158,6 +175,8 @@ class ShowhowService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         endSession()
+        endSession()
+        serviceScope.cancel()
         SendLog.clear()
         setRecording(false)
         instance = null
@@ -167,6 +186,8 @@ class ShowhowService : AccessibilityService() {
 
     override fun onDestroy() {
         endSession()
+        endSession()
+        serviceScope.cancel()
         SendLog.clear()
         setRecording(false)
         instance = null
@@ -185,6 +206,33 @@ class ShowhowService : AccessibilityService() {
         scheduleSettle(START_DELAY_MS)
     }
 
+    private fun beginPlannerSession(goal: String) {
+        endSession()
+        SendLog.resetSessionDedupe()
+        ModelRegistry.init(this)
+        val appName = getString(R.string.app_name)
+        val refusalHint = Hint(
+            hi = getString(R.string.refusal_hi, appName),
+            en = getString(R.string.refusal_en, appName),
+        )
+        val deviceInfo = "${Build.MANUFACTURER} / Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT}"
+        val planner = PlannerSource(
+            goal = goal,
+            resilient = ModelRegistry.newResilient(),
+            scope = serviceScope,
+            onDecisionReady = { mainHandler.post { onScreenSettled() } },
+            refusalHint = refusalHint,
+            deviceInfo = deviceInfo,
+            onContractViolation = { msg ->
+                if (BuildConfig.DEBUG) Log.w(ENGINE_TAG, "CONTRACT_VIOLATION: $msg")
+            },
+        )
+        activePlanner = planner
+        engine = StepEngine(flowId = "planner:$goal", source = planner)
+        isSessionActive = true
+        scheduleSettle(START_DELAY_MS)
+    }
+
     private fun resolveHomePackage(): String? {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val pkg = packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
@@ -194,6 +242,8 @@ class ShowhowService : AccessibilityService() {
 
     private fun endSession() {
         mainHandler.removeCallbacks(settleRunnable)
+        activePlanner?.cancel()
+        activePlanner = null
         engine?.stop()
         engine = null
         isSessionActive = false
@@ -283,6 +333,10 @@ class ShowhowService : AccessibilityService() {
             }
 
             is StepDecision.NotFound -> {
+                if (decision.hint == null && decision.preserveRing) {
+                    // Silent wait (e.g. planner call under 600 ms): keep existing ring/hint untouched.
+                    return
+                }
                 val hi: String
                 val en: String
                 if (decision.hint != null) {
@@ -296,7 +350,17 @@ class ShowhowService : AccessibilityService() {
                     hi = getString(R.string.overlay_not_found_hi)
                     en = getString(R.string.overlay_not_found_en)
                 }
-                ov.showMessage(hi = hi, en = en)
+                ov.showMessage(hi = hi, en = en, preserveRing = decision.preserveRing)
+            }
+
+            is StepDecision.Say -> {
+                if (decision.endsSession) {
+                    activePlanner?.cancel()
+                    activePlanner = null
+                    engine = null
+                    isSessionActive = false
+                }
+                ov.showSay(decision.hint, autoHide = decision.endsSession)
             }
 
             is StepDecision.OffPath -> {
@@ -372,6 +436,7 @@ class ShowhowService : AccessibilityService() {
                 "Show step=${decision.stepId} isLast=${decision.isLast} class=${el?.className} viewId=${el?.viewId}"
             }
             is StepDecision.NotFound -> "NotFound step=${decision.stepId} canScroll=${decision.canScroll}"
+            is StepDecision.Say -> "Say endsSession=${decision.endsSession}"
             StepDecision.OffPath -> "OffPath pkg=${snapshot?.packageName}"
             StepDecision.Blocked -> "Blocked pkg=${snapshot?.packageName}"
             StepDecision.Done -> "Done"

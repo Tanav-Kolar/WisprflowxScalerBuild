@@ -1,0 +1,228 @@
+package app.showhow
+
+import app.showhow.model.BackendResult
+import app.showhow.model.IntentOut
+import app.showhow.model.ModelBackend
+import app.showhow.model.Resilient
+import app.showhow.model.StepOut
+import app.showhow.net.IntentRequest
+import app.showhow.net.StepRequest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlannerSourceTest {
+    private val refusalHint = Hint(hi = "खुद करें", en = "Do this yourself")
+
+    private fun sampleSnapshot(pkg: String = "com.android.settings", label: String = "Wi-Fi"): ScreenSnapshot {
+        return ScreenSnapshot(
+            packageName = pkg,
+            takenAtMs = 1_000L,
+            elements = listOf(
+                UiElement(
+                    id = 42,
+                    parentId = null,
+                    className = "android.widget.TextView",
+                    viewId = "android:id/title",
+                    text = label,
+                    desc = null,
+                    bounds = Rect4(0, 200, 1080, 320),
+                    clickable = true,
+                    scrollable = false,
+                    password = false,
+                    visible = true,
+                ),
+            ),
+        )
+    }
+
+    private class FakeStepBackend(
+        private val handler: suspend (StepRequest) -> StepOut,
+    ) : ModelBackend {
+        override val id: String = "fake:step"
+        var calls = 0
+
+        override suspend fun intent(req: IntentRequest): BackendResult<IntentOut> =
+            BackendResult.Err("unused")
+
+        override suspend fun step(req: StepRequest): BackendResult<StepOut> {
+            calls++
+            return BackendResult.Ok(handler(req), provider = "fake", model = "m", latencyMs = 10)
+        }
+    }
+
+    @Test
+    fun mapsPointDoneRefuseAndCachesBySignature() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(
+                action = "point",
+                n = 1,
+                hint = Hint("वाई-फ़ाई दबाएँ", "Tap Wi-Fi"),
+                expected = "Wi-Fi settings open",
+                confidence = 0.9,
+            )
+        }
+        var notified = 0
+        val source = PlannerSource(
+            goal = "Turn on Wi-Fi",
+            resilient = Resilient({ listOf(backend) }),
+            scope = this,
+            onDecisionReady = { notified++ },
+            refusalHint = refusalHint,
+        )
+        val snap = sampleSnapshot()
+        val session = SessionState(flowId = "planner:wifi")
+
+        // First call is async miss -> NotFound (preserveRing=true)
+        val first = source.next(session, snap)
+        assertTrue(first is StepDecision.NotFound)
+        advanceUntilIdle()
+        assertEquals(1, notified)
+
+        // Second call hits cache -> Show(targetElementId = 42), no second backend call
+        val second = source.next(session, snap)
+        assertTrue(second is StepDecision.Show)
+        assertEquals(42, (second as StepDecision.Show).targetElementId)
+        assertEquals(1, backend.calls)
+
+        // Third call on identical screen still hits cache
+        val third = source.next(session, snap)
+        assertEquals(second, third)
+        assertEquals(1, backend.calls)
+    }
+
+    @Test
+    fun elementOutsideLocalMapTreatedAsUnsureAndLogsContractViolation() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(action = "point", n = 99, hint = Hint("दबाएँ", "Tap"), expected = "next", confidence = 0.9)
+        }
+        val violations = mutableListOf<String>()
+        val source = PlannerSource(
+            goal = "Turn on Wi-Fi",
+            resilient = Resilient({ listOf(backend) }),
+            scope = this,
+            onDecisionReady = {},
+            refusalHint = refusalHint,
+            onContractViolation = { violations.add(it) },
+        )
+        val snap = sampleSnapshot()
+        source.next(SessionState("planner:wifi"), snap)
+        advanceUntilIdle()
+
+        val decision = source.next(SessionState("planner:wifi"), snap)
+        assertTrue(decision is StepDecision.NotFound)
+        assertEquals(1, violations.size)
+    }
+
+    @Test
+    fun mapsDoneAndRefuseCorrectly() = runTest {
+        val doneBackend = FakeStepBackend {
+            StepOut(action = "done", n = null, hint = Hint("हो गया", "Done"), expected = "", confidence = 0.95)
+        }
+        val doneSource = PlannerSource("Turn on Wi-Fi", Resilient({ listOf(doneBackend) }), this, {}, refusalHint)
+        val snap = sampleSnapshot()
+        doneSource.next(SessionState("p"), snap)
+        advanceUntilIdle()
+        assertEquals(StepDecision.Done, doneSource.next(SessionState("p"), snap))
+
+        val refuseBackend = FakeStepBackend {
+            StepOut(action = "refuse", n = null, hint = Hint("", ""), expected = "", confidence = 0.95)
+        }
+        val refuseSource = PlannerSource("Pay", Resilient({ listOf(refuseBackend) }), this, {}, refusalHint)
+        refuseSource.next(SessionState("p"), snap)
+        advanceUntilIdle()
+        val refuseDecision = refuseSource.next(SessionState("p"), snap)
+        assertEquals(StepDecision.Say(refusalHint, endsSession = true), refuseDecision)
+    }
+
+    @Test
+    fun staleCallIsCancelledWhenScreenChanges() = runTest {
+        val backend = FakeStepBackend { req ->
+            if (req.screen.elements.first().label == "Screen A") {
+                delay(2_000)
+                StepOut(action = "point", n = 1, hint = Hint("A", "Tap A"), expected = "", confidence = 0.9)
+            } else {
+                StepOut(action = "point", n = 1, hint = Hint("B", "Tap B"), expected = "", confidence = 0.9)
+            }
+        }
+        val source = PlannerSource("Goal", Resilient({ listOf(backend) }), this, {}, refusalHint)
+        val snapA = sampleSnapshot(label = "Screen A")
+        val snapB = sampleSnapshot(label = "Screen B")
+
+        source.next(SessionState("p"), snapA) // starts slow call for A
+        source.next(SessionState("p"), snapB) // cancels A, starts B
+        advanceUntilIdle()
+
+        val decisionB = source.next(SessionState("p"), snapB)
+        assertTrue(decisionB is StepDecision.Show)
+        assertEquals("Tap B", (decisionB as StepDecision.Show).hint.en)
+    }
+
+    @Test
+    fun threeConsecutiveUnsureEndsSessionWithSay() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(action = "unsure", n = null, hint = Hint("", ""), expected = "", confidence = 0.8)
+        }
+        val source = PlannerSource("Goal", Resilient({ listOf(backend) }), this, {}, refusalHint)
+        val session = SessionState("p")
+
+        // 3 different screens each returning unsure -> 3rd ends session
+        for (i in 1..3) {
+            val snap = sampleSnapshot(label = "Item $i")
+            source.next(session, snap)
+            advanceUntilIdle()
+            val d = source.next(session, snap)
+            if (i < 3) {
+                assertTrue("Expected NotFound on unsure #$i, got $d", d is StepDecision.NotFound)
+            } else {
+                assertTrue("Expected Say(endsSession=true) on unsure #3, got $d", d is StepDecision.Say && d.endsSession)
+            }
+        }
+    }
+
+    @Test
+    fun stepLimitEndsSessionWithSay() = runTest {
+        var stepNum = 0
+        val backend = FakeStepBackend {
+            stepNum++
+            StepOut(action = "point", n = 1, hint = Hint("दबाएँ $stepNum", "Tap $stepNum"), expected = "next", confidence = 0.9)
+        }
+        val source = PlannerSource("Goal", Resilient({ listOf(backend) }), this, {}, refusalHint, maxSteps = 2)
+        val session = SessionState("p")
+
+        // Step 1
+        val snap1 = sampleSnapshot(label = "Step 1")
+        source.next(session, snap1)
+        advanceUntilIdle()
+        assertTrue(source.next(session, snap1) is StepDecision.Show)
+
+        // Step 2
+        val snap2 = sampleSnapshot(label = "Step 2")
+        source.next(session, snap2)
+        advanceUntilIdle()
+        assertTrue(source.next(session, snap2) is StepDecision.Show)
+
+        // Screen 3 -> stepCount hits maxSteps=2 -> Say(endsSession = true) without another model call
+        val snap3 = sampleSnapshot(label = "Step 3")
+        val d3 = source.next(session, snap3)
+        assertTrue("Expected Say(endsSession=true), got $d3", d3 is StepDecision.Say && d3.endsSession)
+        assertEquals(2, backend.calls)
+    }
+
+    @Test
+    fun blockedAppReturnsBlockedWithoutCallingBackend() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(action = "point", n = 1, hint = Hint("x", "x"), expected = "", confidence = 0.9)
+        }
+        val source = PlannerSource("Goal", Resilient({ listOf(backend) }), this, {}, refusalHint)
+        val upiSnap = sampleSnapshot(pkg = "com.phonepe.app", label = "Pay")
+        val decision = source.next(SessionState("p"), upiSnap)
+        assertEquals(StepDecision.Blocked, decision)
+        assertEquals(0, backend.calls)
+    }
+}

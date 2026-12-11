@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 
 enum class Destination {
     NONE,
+    SERVER,
+    ON_DEVICE,
 }
 
 /**
@@ -22,6 +24,9 @@ data class LogEntry(
     val payloadJson: String?,
     val audit: List<AuditEntry>,
     val destination: Destination = Destination.NONE,
+    val kind: String = "screen_check",
+    val responseSummary: String? = null,
+    val error: String? = null,
 )
 
 /**
@@ -80,6 +85,39 @@ object SendLog {
                 payloadJson = payloadJson,
                 audit = audited.audit,
                 destination = destination,
+            )
+            if (buffer.size >= MAX_ENTRIES) {
+                buffer.removeLast()
+            }
+            buffer.addFirst(entry)
+            entries = buffer.toList()
+            return entry
+        }
+    }
+
+    /** Records an actual model egress call (SERVER or ON_DEVICE) with its payload and response summary. */
+    fun recordEgress(
+        kind: String,
+        packageName: String,
+        destination: Destination,
+        payloadJson: String,
+        responseSummary: String?,
+        error: String?,
+        atMs: Long = System.currentTimeMillis(),
+    ): LogEntry {
+        synchronized(lock) {
+            val entry = LogEntry(
+                id = nextId++,
+                atMs = atMs,
+                packageName = packageName,
+                blocked = false,
+                reason = null,
+                payloadJson = payloadJson,
+                audit = emptyList(),
+                destination = destination,
+                kind = kind,
+                responseSummary = responseSummary,
+                error = error,
             )
             if (buffer.size >= MAX_ENTRIES) {
                 buffer.removeLast()

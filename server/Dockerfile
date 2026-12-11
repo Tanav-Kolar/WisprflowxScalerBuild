@@ -3,6 +3,7 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
     && adduser --disabled-password --gecos "" app
+COPY providers.toml .
 COPY app app
 USER app
 EXPOSE 8000

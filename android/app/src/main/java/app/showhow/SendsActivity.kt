@@ -233,6 +233,22 @@ class SendsActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Medium,
                     )
+                } else if (entry.destination != Destination.NONE) {
+                    val destLabel = when (entry.destination) {
+                        Destination.SERVER -> "SERVER"
+                        Destination.ON_DEVICE -> "ON-DEVICE"
+                        Destination.NONE -> "LOCAL"
+                    }
+                    val meta = listOfNotNull(
+                        "$destLabel · ${entry.kind}",
+                        entry.responseSummary?.takeIf { it.isNotEmpty() },
+                    ).joinToString(" · ")
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (entry.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
                 } else {
                     Text(
                         stringResource(R.string.sends_counts_label, seen, sent, masked, dropped),
@@ -305,7 +321,15 @@ class SendsActivity : ComponentActivity() {
                 runCatching {
                     val parsed = Json.decodeFromString(SanitizedScreen.serializer(), raw)
                     Sanitizer.toPrettyJson(parsed)
-                }.getOrDefault(raw)
+                }.getOrElse {
+                    runCatching {
+                        val prettyJson = Json { prettyPrint = true }
+                        prettyJson.encodeToString(
+                            kotlinx.serialization.json.JsonElement.serializer(),
+                            Json.parseToJsonElement(raw),
+                        )
+                    }.getOrDefault(raw)
+                }
             }
         }
 

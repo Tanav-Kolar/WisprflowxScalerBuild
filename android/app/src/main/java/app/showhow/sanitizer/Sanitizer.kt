@@ -23,6 +23,7 @@ data class SanitizedElement(
     val n: Int,
     val role: String,
     val label: String,
+    val checked: Boolean? = null,
 )
 
 /**
@@ -43,14 +44,32 @@ object Sanitizer {
     private val digitsRegex = Regex("""\d(?:[\s-]?\d){3,}""")
     private val whitespaceRegex = Regex("""\s+""")
 
-    private val json = Json { encodeDefaults = true; prettyPrint = false }
-    private val prettyJson = Json { encodeDefaults = true; prettyPrint = true }
+    // Exact static UI-chrome labels that sit inside scrollable lists in personal apps (e.g. WhatsApp's
+    // RecyclerView search header). Matched strictly by exact normalized string so typed text is never exposed.
+    private val SAFE_STATIC_CHROME_LABELS = setOf(
+        "search",
+        "search...",
+        "search…",
+        "ask meta ai or search",
+        "search or ask meta ai",
+        "search chats",
+        "search messages",
+        "search contacts",
+        "search in mail",
+        "खोजें",
+    )
+
+    private val json = Json { encodeDefaults = true; prettyPrint = false; explicitNulls = false }
+    private val prettyJson = Json { encodeDefaults = true; prettyPrint = true; explicitNulls = false }
 
     fun toJson(payload: SanitizedScreen): String =
         json.encodeToString(SanitizedScreen.serializer(), payload)
 
     fun toPrettyJson(payload: SanitizedScreen): String =
         prettyJson.encodeToString(SanitizedScreen.serializer(), payload)
+
+    /** Masks digits, phone numbers, emails, UPI handles, and URLs in user-typed text without truncating. */
+    fun maskUserText(raw: String): String = maskLabelWithAudit(raw).masked
 
     fun sanitize(
         screen: ScreenSnapshot,
@@ -136,21 +155,21 @@ object Sanitizer {
             val rules: List<Rule>
             val spans: List<IntRange>
 
-            if (isPersonalApp && insideScrollable) {
+            val rawLabel = extractLabel(el, childrenByParent)
+            val isSafeChrome = rawLabel.trim().lowercase() in SAFE_STATIC_CHROME_LABELS
+            if (isPersonalApp && insideScrollable && !isSafeChrome) {
                 itemCounter++
                 label = "<ITEM_$itemCounter>"
-                val raw = extractLabel(el, childrenByParent)
                 outcome = Outcome.MASKED
                 rules = listOf(Rule.PERSONAL_ITEM)
-                spans = if (raw.isNotEmpty()) listOf(0 until raw.length) else emptyList()
+                spans = if (rawLabel.isNotEmpty()) listOf(0 until rawLabel.length) else emptyList()
             } else {
-                val raw = extractLabel(el, childrenByParent)
-                val maskResult = maskLabelWithAudit(raw)
+                val maskResult = maskLabelWithAudit(rawLabel)
                 if (maskResult.masked.length > MAX_LABEL_LENGTH) {
                     label = "<TEXT_$n>"
                     outcome = Outcome.MASKED
                     rules = maskResult.rules + Rule.LONG_TEXT
-                    spans = if (raw.isNotEmpty()) listOf(0 until raw.length) else emptyList()
+                    spans = if (rawLabel.isNotEmpty()) listOf(0 until rawLabel.length) else emptyList()
                 } else {
                     label = maskResult.masked
                     rules = maskResult.rules
@@ -159,11 +178,14 @@ object Sanitizer {
                 }
             }
 
+            val checkedState = extractChecked(el, childrenByParent)
+            val effectiveRole = if (checkedState != null && role == "list_item") "switch" else role
             sanitizedElements.add(
                 SanitizedElement(
                     n = n,
-                    role = role,
+                    role = effectiveRole,
                     label = label,
+                    checked = checkedState,
                 ),
             )
             localMap[n] = el.id
@@ -259,6 +281,22 @@ object Sanitizer {
         }
 
         return walk(el.id).orEmpty()
+    }
+
+    /** Extracts toggle/checkbox ON/OFF state from the element itself or a checkable child (e.g. Settings Switch row). */
+    private fun extractChecked(el: UiElement, childrenByParent: Map<Int, List<UiElement>>): Boolean? {
+        if (el.checked != null) return el.checked
+        fun walk(id: Int): Boolean? {
+            val children = childrenByParent[id] ?: return null
+            for (child in children) {
+                if (child.password) continue
+                if (child.checked != null) return child.checked
+                val nested = walk(child.id)
+                if (nested != null) return nested
+            }
+            return null
+        }
+        return walk(el.id)
     }
 
     private data class MaskResult(

@@ -37,3 +37,6 @@ evals/reports/sanitizer-report.private.html
 
 # Local spec checkpoints (not part of the repo)
 checkpoint-steer-docs/
+
+# Server runtime telemetry and opt-in local dev traces (never committed)
+server/logs/

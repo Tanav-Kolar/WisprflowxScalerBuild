@@ -2,7 +2,7 @@
 
 Showhow is an Android app that helps older and first-time smartphone users in India use their own phone. You ask for help by voice, and Showhow highlights what to tap in whatever app you are using. It never taps for you: it only shows the way, and the tapping is always yours.
 
-**Status: offline guided steps (Spec 01).** Voice and AI are **not built yet**. Today the repo has the accessibility service, the native accessibility shortcut button with a custom high-contrast icon, a Volume Down ×3 shortcut, a listening sheet with bundled offline guided flows, a single non-touchable highlight overlay (pulsing ring + bilingual hint card), a stateless re-sync step engine, and a unit-tested on-device sanitizer (not yet connected to any network). Nothing is stored or sent anywhere, and the app makes no network calls.
+**Status: model layer + typed egress (Spec 03, Part A).** Voice (Spec 04) and the full eval harness (Spec 05) are **not built yet**. Today the repo has the accessibility service, the native accessibility shortcut button, a Volume Down ×3 shortcut, a listening sheet with a free-text input ("या यहाँ लिखिए / Or type here") and bundled offline guided flows, a single non-touchable highlight overlay, a stateless re-sync step engine, an on-device screen sanitizer + "What Showhow sends" transparency UI, an offline-first `IntentRouter` (mask → local refusal → local flow match → model), a `PlannerSource` step planner, a swappable backend + resilience chain, a compile-time typed `net/Egress.kt` choke point, and the `/server` FastAPI model switch. Nothing about the user or their screen is stored on disk.
 
 ## Quickstart (Android)
 
@@ -23,6 +23,25 @@ cd android
 
 **Android 13+:** if the toggle is greyed out, go to **App info → ⋮ → Allow restricted settings**, then try again.
 
+### Server & Model Switching (Spec 03)
+
+API keys live **only** on the server (never in the Android APK). The server starts cleanly with no keys (exposing key-free providers like `ollama`).
+
+```bash
+cd server
+cp .env.example .env          # optional: add GEMINI_API_KEY, SARVAM_API_KEY, OPENROUTER_API_KEY
+docker compose up --build     # binds to 127.0.0.1:8000, mounts ../planner read-only
+```
+
+To connect a USB-attached Android phone to your laptop's local server:
+
+```bash
+adb reverse tcp:8000 tcp:8000
+```
+
+- **Switch models:** In debug builds, open Showhow's main screen, scroll to **Debug**, set **Server URL** (default `http://127.0.0.1:8000`), tap **Refresh providers**, and pick **Auto (server default + fallback)**, any configured provider from `server/providers.toml`, or **On-device** (Part B).
+- **Inspect every send:** Open **What Showhow sends** from the main screen or listening sheet to see every `SERVER` / `ON_DEVICE` payload, provider, latency, and outcome.
+
 ### What works so far
 
 - Accessibility service you can enable in system settings.
@@ -41,9 +60,9 @@ Not built yet: speech recognition, spoken hints (TTS), intent matching from free
 | Folder | What it is |
 |---|---|
 | `android/` | Android app (Kotlin, Compose, Gradle Kotlin DSL) |
-| `server/` | Minimal FastAPI service: `GET /health`. `docker compose up` in this folder works with no `.env`. |
-| `evals/` | Python package for the eval harness (minimal). `pytest` runs its one test. |
-| `planner/` | Planner prompt and schema (placeholders, defined in a later spec) |
+| `server/` | FastAPI model switch (`/v1/intent`, `/v1/step`, `/v1/providers`, `/health`) configured via `providers.toml`. `docker compose up` works with no `.env`. |
+| `evals/` | Python package for the eval harness. `pytest` runs schema & sanitizer checks. |
+| `planner/` | Single-source prompts & JSON schemas (`intent.*`, `step.*`, `contractVersion: 1`) shared by `/server`, Android assets, and `/evals`. |
 | `flows/` | Verified task flows (`settings-text-size.json`) and Draft 2020-12 `flow.schema.json` |
 | `docs/` | Specs and architecture notes |
 

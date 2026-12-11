@@ -1,0 +1,229 @@
+package app.showhow
+
+import app.showhow.model.Resilient
+import app.showhow.model.StepOut
+import app.showhow.net.StepHistoryEntry
+import app.showhow.net.StepRequest
+import app.showhow.sanitizer.SanitizeResult
+import app.showhow.sanitizer.Sanitizer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.security.MessageDigest
+
+/**
+ * Tier-2 model-driven [StepSource].
+ *
+ * [next] stays synchronous and pure: on a cache miss it kicks off one async model call
+ * (cancelling any stale in-flight call), returns [StepDecision.NotFound] (showing "Looking..."
+ * only after [lookingDelayMs]), and invokes [onDecisionReady] when the model replies so the
+ * service re-runs `engine.onSnapshot` with the latest snapshot.
+ */
+class PlannerSource(
+    private val goal: String,
+    private val resilient: Resilient,
+    private val scope: CoroutineScope,
+    private val onDecisionReady: () -> Unit,
+    private val refusalHint: Hint,
+    private val deviceInfo: String? = null,
+    private val lookingDelayMs: Long = 600L,
+    private val maxSteps: Int = MAX_STEPS,
+    private val maxConsecutiveUnsure: Int = MAX_CONSECUTIVE_UNSURE,
+    private val maxScrollableUnsure: Int = MAX_SCROLLABLE_UNSURE,
+    private val onContractViolation: (String) -> Unit = {},
+) : StepSource {
+
+    private val lock = Any()
+    private val cache = mutableMapOf<String, StepDecision>()
+    private val history = mutableListOf<StepHistoryEntry>()
+    private var lastShownPayloadJson: String? = null
+    private var lastShownHintEn: String? = null
+    private var stepCount = 0
+    private var consecutiveUnsure = 0
+
+    private var inFlightSignature: String? = null
+    private var inFlightJob: Job? = null
+    private var lookingVisibleForSignature: String? = null
+
+    override fun next(session: SessionState, screen: ScreenSnapshot): StepDecision {
+        val sanitized = Sanitizer.sanitize(screen)
+        if (sanitized is SanitizeResult.Blocked) {
+            cancel()
+            return StepDecision.Blocked
+        }
+        val ok = sanitized as SanitizeResult.Ok
+        val payloadJson = Sanitizer.toJson(ok.payload)
+
+        synchronized(lock) {
+            // Advance stepCount and record changed_as_expected once the screen moves on from a shown step.
+            val prevShown = lastShownPayloadJson
+            if (prevShown != null && payloadJson != prevShown) {
+                if (history.isNotEmpty()) {
+                    val lastIdx = history.lastIndex
+                    history[lastIdx] = history[lastIdx].copy(changedAsExpected = true)
+                }
+                stepCount++
+                lastShownPayloadJson = null
+            }
+
+            val sig = signatureFor(payloadJson, goal, stepCount)
+            cache[sig]?.let { return it }
+
+            val hasScrollableList = screen.elements.any { it.scrollable && it.visible }
+            val effectiveUnsureLimit = if (hasScrollableList) maxScrollableUnsure else maxConsecutiveUnsure
+
+            if (stepCount >= maxSteps || consecutiveUnsure >= effectiveUnsureLimit) {
+                val limitDecision = StepDecision.Say(LIMIT_HINT, endsSession = true)
+                cache[sig] = limitDecision
+                return limitDecision
+            }
+
+            if (inFlightSignature != sig) {
+                inFlightJob?.cancel()
+                inFlightSignature = sig
+                lookingVisibleForSignature = null
+
+                val historySnapshot = history.takeLast(MAX_HISTORY)
+                inFlightJob = scope.launch {
+                    val lookingJob = launch {
+                        delay(lookingDelayMs)
+                        var shouldNotify = false
+                        synchronized(lock) {
+                            if (inFlightSignature == sig && !cache.containsKey(sig)) {
+                                lookingVisibleForSignature = sig
+                                shouldNotify = true
+                            }
+                        }
+                        if (shouldNotify) onDecisionReady()
+                    }
+
+                    val stepOut = resilient.step(
+                        StepRequest(
+                            goal = goal,
+                            history = historySnapshot,
+                            screen = ok.payload,
+                            device = deviceInfo,
+                        ),
+                    )
+                    lookingJob.cancel()
+
+                    var shouldNotify = false
+                    synchronized(lock) {
+                        if (inFlightSignature == sig) {
+                            val mapped = mapStepOut(stepOut, ok.localMap, payloadJson, effectiveUnsureLimit)
+                            cache[sig] = mapped
+                            inFlightSignature = null
+                            lookingVisibleForSignature = null
+                            shouldNotify = true
+                        }
+                    }
+                    if (shouldNotify) onDecisionReady()
+                }
+            }
+
+            val hint = if (lookingVisibleForSignature == sig) LOOKING_HINT else null
+            return StepDecision.NotFound(
+                stepId = "planner-looking",
+                hint = hint,
+                canScroll = false,
+                preserveRing = true,
+            )
+        }
+    }
+
+    private fun mapStepOut(
+        out: StepOut,
+        localMap: Map<Int, Int>,
+        payloadJson: String,
+        effectiveUnsureLimit: Int,
+    ): StepDecision {
+        return when (out.action) {
+            "point" -> {
+                val targetId = out.n?.let { localMap[it] }
+                if (targetId == null) {
+                    onContractViolation("Planner returned n=${out.n} outside localMap keys=${localMap.keys}")
+                    recordUnsure(limit = maxConsecutiveUnsure)
+                } else {
+                    consecutiveUnsure = 0
+                    val isRepeatHint = lastShownHintEn != null && lastShownHintEn.equals(out.hint.en, ignoreCase = true)
+                    val nextNum = if (isRepeatHint) stepCount.coerceAtLeast(1) else stepCount + 1
+                    if (!isRepeatHint) {
+                        history.add(StepHistoryEntry(hintEn = out.hint.en, changedAsExpected = false))
+                        if (history.size > MAX_HISTORY) history.removeAt(0)
+                    }
+                    lastShownHintEn = out.hint.en
+                    lastShownPayloadJson = if (isRepeatHint) null else payloadJson
+                    StepDecision.Show(
+                        stepId = "planner-$nextNum",
+                        targetElementId = targetId,
+                        hint = out.hint,
+                        isLast = false,
+                    )
+                }
+            }
+            "done" -> {
+                consecutiveUnsure = 0
+                StepDecision.Done
+            }
+            "refuse" -> StepDecision.Say(refusalHint, endsSession = true)
+            else -> recordUnsure(customHint = out.hint, limit = effectiveUnsureLimit)
+        }
+    }
+
+    private fun recordUnsure(customHint: Hint? = null, limit: Int = maxConsecutiveUnsure): StepDecision {
+        consecutiveUnsure++
+        return if (consecutiveUnsure >= limit) {
+            StepDecision.Say(LIMIT_HINT, endsSession = true)
+        } else {
+            val chosenHint = if (customHint != null && customHint.hi.isNotBlank() && customHint.en.isNotBlank()) {
+                customHint
+            } else {
+                UNSURE_HINT
+            }
+            StepDecision.NotFound(
+                stepId = "planner-unsure",
+                hint = chosenHint,
+                canScroll = true,
+                preserveRing = true,
+            )
+        }
+    }
+
+    fun cancel() {
+        synchronized(lock) {
+            inFlightJob?.cancel()
+            inFlightJob = null
+            inFlightSignature = null
+            lookingVisibleForSignature = null
+        }
+    }
+
+    companion object {
+        const val MAX_STEPS = 15
+        const val MAX_CONSECUTIVE_UNSURE = 3
+        const val MAX_SCROLLABLE_UNSURE = 6
+        const val MAX_HISTORY = 8
+
+        val LOOKING_HINT = Hint(
+            hi = "देख रहा हूँ…",
+            en = "Looking…",
+        )
+
+        val UNSURE_HINT = Hint(
+            hi = "मुझे पक्का नहीं पता। थोड़ा ऊपर-नीचे स्क्रॉल करके देखिए।",
+            en = "I'm not sure. Try scrolling up or down.",
+        )
+
+        val LIMIT_HINT = Hint(
+            hi = "मैं यहाँ मदद नहीं कर पा रहा…",
+            en = "I can't help further here…",
+        )
+
+        fun signatureFor(payloadJson: String, goal: String, stepCount: Int): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            val bytes = md.digest("$payloadJson|$goal|$stepCount".toByteArray(Charsets.UTF_8))
+            return bytes.joinToString("") { "%02x".format(it) }
+        }
+    }
+}

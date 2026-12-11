@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -22,14 +24,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.showhow.model.ModelRegistry
+import app.showhow.model.OnDeviceBackend
+import app.showhow.net.Egress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ModelRegistry.init(this)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
     }
 
@@ -95,5 +110,62 @@ class MainActivity : ComponentActivity() {
             enabled = !ShowhowService.recordTask,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        var serverUrl by remember { mutableStateOf(Egress.baseUrl) }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) { ModelRegistry.refreshProviders() }
+        }
+        OutlinedTextField(
+            value = serverUrl,
+            onValueChange = {
+                serverUrl = it
+                Egress.baseUrl = it
+            },
+            label = { Text(stringResource(R.string.debug_server_url)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.debug_model_picker), style = MaterialTheme.typography.titleSmall)
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { ModelRegistry.refreshProviders() }
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.debug_model_refresh))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = ModelRegistry.selectedId == ModelRegistry.AUTO_ID,
+                onClick = { ModelRegistry.select(ModelRegistry.AUTO_ID) },
+                label = { Text(stringResource(R.string.debug_model_auto)) },
+            )
+            ModelRegistry.serverProviders.forEach { p ->
+                val id = "server:${p.name}"
+                FilterChip(
+                    selected = ModelRegistry.selectedId == id,
+                    onClick = { ModelRegistry.select(id) },
+                    label = { Text("${p.name} (${p.model})") },
+                )
+            }
+            val onDeviceOk = ModelRegistry.onDeviceAvailable()
+            FilterChip(
+                selected = ModelRegistry.selectedId == OnDeviceBackend.ID,
+                onClick = { if (onDeviceOk) ModelRegistry.select(OnDeviceBackend.ID) },
+                enabled = onDeviceOk,
+                label = {
+                    val suffix = if (onDeviceOk) "" else " — ${ModelRegistry.onDeviceUnavailableReason()}"
+                    Text("${stringResource(R.string.debug_model_ondevice)}$suffix")
+                },
+            )
+        }
     }
 }

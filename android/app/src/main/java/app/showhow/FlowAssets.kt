@@ -11,7 +11,7 @@ object FlowAssets {
     fun loadAll(context: Context): List<Flow> {
         val assetManager = context.assets
         val names = assetManager.list("")
-            ?.filter { it.endsWith(".json") && it != SCHEMA_FILE }
+            ?.filter { it.endsWith(".json") && !it.endsWith(".schema.json") }
             ?.sorted()
             .orEmpty()
 

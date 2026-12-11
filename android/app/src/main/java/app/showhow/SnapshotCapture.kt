@@ -52,6 +52,7 @@ object SnapshotCapture {
                     bounds = Rect4(rect.left, rect.top, rect.right, rect.bottom),
                     canScrollForward = canForward,
                     canScrollBackward = canBackward,
+                    checked = if (node.isCheckable) node.isChecked else null,
                 ),
             )
             val childCount = node.childCount

@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import ProviderConfig, RegistryConfig, load_registry
+from app.main import create_app
+from app.planner import Contract
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PLANNER_DIR = REPO_ROOT / "planner"
+
+
+class FakeOpenAIProvider:
+    """In-process OpenAI-compatible HTTP transport for deterministic tests."""
+
+    def __init__(self, responses: list[dict[str, Any]]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+
+    def make_client(self, timeout_s: float) -> httpx.Client:
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8")) if request.content else {}
+            self.calls.append(body)
+            spec = self.responses.pop(0) if self.responses else {"status": 500, "body": {}}
+            if spec.get("timeout"):
+                raise httpx.ReadTimeout("simulated timeout", request=request)
+            return httpx.Response(
+                status_code=int(spec.get("status", 200)),
+                json=spec.get("body", {}),
+                request=request,
+            )
+
+        return httpx.Client(transport=httpx.MockTransport(handler), timeout=timeout_s)
+
+
+def _chat_completion(content: str, prompt_tokens: int = 12, completion_tokens: int = 8) -> dict[str, Any]:
+    return {
+        "status": 200,
+        "body": {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 1700000000,
+            "model": "fake-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+            },
+        },
+    }
+
+
+def _make_client(
+    fakes: dict[str, FakeOpenAIProvider],
+    timeout_s: float = 2.0,
+) -> TestClient:
+    providers = {
+        name: ProviderConfig(
+            name=name,
+            base_url=f"http://fake-{name}.local/v1",
+            model=f"{name}-model",
+            api_key_env=None,
+            json_mode="json_schema",
+            timeout_s=timeout_s,
+        )
+        for name in fakes
+    }
+    names = list(fakes.keys())
+    registry = RegistryConfig(default=names[0], fallback=names, providers=providers)
+    app = create_app(
+        registry=registry,
+        contract=Contract.load(PLANNER_DIR),
+        http_client_factory=lambda p: fakes[p.name].make_client(p.timeout_s),
+    )
+    return TestClient(app)
+
+
+SAMPLE_FLOWS = [
+    {
+        "id": "settings-text-size",
+        "title": {"hi": "अक्षर बड़े करें", "en": "Make text bigger"},
+        "triggers": {"hi": ["अक्षर बड़े करो"], "en": ["bigger text"]},
+    }
+]
+
+SAMPLE_SCREEN = {
+    "app": "com.android.settings",
+    "elements": [
+        {"n": 1, "role": "row", "label": "Network & internet"},
+        {"n": 2, "role": "row", "label": "Display"},
+    ],
+    "truncated": False,
+}
+
+
+def test_health_and_providers_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    reg = load_registry(REPO_ROOT / "server" / "providers.toml")
+    client = TestClient(create_app(registry=reg, contract=Contract.load(PLANNER_DIR)))
+
+    assert client.get("/health").json() == {"status": "ok"}
+    resp = client.get("/v1/providers")
+    assert resp.status_code == 200
+    data = resp.json()
+    names = [p["name"] for p in data["providers"]]
+    assert names == ["ollama"]
+    assert "api_key" not in json.dumps(data)
+
+
+def test_valid_intent_and_no_body_logged(caplog: pytest.LogCaptureFixture) -> None:
+    canary_input = "CANARY_USER_QUERY_9911"
+    canary_goal = "CANARY_GOAL_WIFI_8822"
+    fake = FakeOpenAIProvider(
+        [
+            _chat_completion(
+                json.dumps(
+                    {
+                        "kind": "open_goal",
+                        "flow_id": None,
+                        "goal": canary_goal,
+                        "lang": "mixed",
+                        "confidence": 0.92,
+                    }
+                )
+            )
+        ]
+    )
+    client = _make_client({"fake": fake})
+    with caplog.at_level(logging.DEBUG, logger="showhow.server"):
+        resp = client.post(
+            "/v1/intent",
+            json={"masked_text": canary_input, "flows": SAMPLE_FLOWS},
+        )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["result"]["kind"] == "open_goal"
+    assert env["result"]["goal"] == canary_goal
+    assert env["provider"] == "fake"
+    assert env["model"] == "fake-model"
+    assert env["tokens"] == {"in": 12, "out": 8}
+    assert env["latency_ms"] >= 0
+
+    # Ensure request & response bodies never appear in logs
+    all_logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert canary_input not in all_logs
+    assert canary_goal not in all_logs
+    assert "valid=true" in all_logs
+
+
+def test_invalid_then_valid_repair_retry() -> None:
+    valid_step = json.dumps(
+        {
+            "action": "point",
+            "n": 1,
+            "hint": {"hi": "नेटवर्क और इंटरनेट दबाएँ", "en": "Tap Network & internet"},
+            "expected": "Wi-Fi option appears",
+            "confidence": 0.88,
+        }
+    )
+    invalid_step = json.dumps(
+        {
+            "action": "point",
+            "n": 99,
+            "hint": {"hi": "दबाएँ", "en": "Tap"},
+            "expected": "Next screen",
+            "confidence": 0.9,
+        }
+    )
+    fake = FakeOpenAIProvider([_chat_completion(invalid_step, 10, 5), _chat_completion(valid_step, 15, 9)])
+    client = _make_client({"fake": fake})
+    resp = client.post(
+        "/v1/step",
+        json={"goal": "Turn on Wi-Fi", "history": [], "screen": SAMPLE_SCREEN},
+    )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["result"]["n"] == 1
+    assert len(fake.calls) == 2
+    assert env["tokens"] == {"in": 25, "out": 14}
+
+
+def test_always_invalid_returns_invalid_error() -> None:
+    fake = FakeOpenAIProvider([_chat_completion("not json at all"), _chat_completion('{"action": "bogus"}')])
+    client = _make_client({"fake": fake})
+    resp = client.post(
+        "/v1/step",
+        json={"goal": "Turn on Wi-Fi", "history": [], "screen": SAMPLE_SCREEN},
+    )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["result"] is None
+    assert env["error"] == "invalid"
+    assert len(fake.calls) == 2
+
+
+def test_timeout_returns_timeout_error() -> None:
+    fake = FakeOpenAIProvider([{"timeout": True}])
+    client = _make_client({"fake": fake}, timeout_s=0.15)
+    resp = client.post(
+        "/v1/intent",
+        json={"masked_text": "wifi on karna hai", "flows": SAMPLE_FLOWS},
+    )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["result"] is None
+    assert env["error"] == "timeout"
+    assert env["provider"] == "fake"
+
+
+def test_provider_error_and_fallback() -> None:
+    failing = FakeOpenAIProvider([{"status": 500, "body": {"error": "boom"}}])
+    backup = FakeOpenAIProvider(
+        [
+            _chat_completion(
+                json.dumps(
+                    {
+                        "kind": "flow",
+                        "flow_id": "settings-text-size",
+                        "goal": None,
+                        "lang": "hi",
+                        "confidence": 0.95,
+                    }
+                )
+            )
+        ]
+    )
+    client = _make_client({"fake": failing, "backup": backup})
+    resp = client.post(
+        "/v1/intent",
+        json={"masked_text": "अक्षर बड़े करो", "flows": SAMPLE_FLOWS},
+    )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["provider"] == "backup"
+    assert env["result"]["flow_id"] == "settings-text-size"
+
+    # Explicit failing provider returns provider_error without fallback
+    failing.responses.append({"status": 502, "body": {"error": "bad gateway"}})
+    resp2 = client.post(
+        "/v1/intent",
+        json={"masked_text": "अक्षर बड़े करो", "flows": SAMPLE_FLOWS, "provider": "fake"},
+    )
+    assert resp2.json()["error"] == "provider_error"

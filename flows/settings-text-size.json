@@ -7,7 +7,7 @@
   },
   "triggers": {
     "hi": ["अक्षर बड़े करो", "फ़ॉन्ट बड़ा करो"],
-    "en": ["bigger text", "font size"]
+    "en": ["bigger text", "font size", "font bada", "akshar bade"]
   },
   "recordedOn": {
     "device": "Pixel 9a",

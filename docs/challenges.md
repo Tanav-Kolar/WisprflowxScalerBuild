@@ -160,3 +160,78 @@ A running log of real-world Android, accessibility, privacy, and UX challenges c
   2. Keep `<ITEM_n>` opaque to the cloud planner: the cloud AI guides navigation around the contact list (e.g., Search, Attach, Send) while the user taps the contact themselves (with optional local/on-device matching possible later in Spec 03+ using the on-device `localMap`).
 - **Judge / Video Voiceover:**
   > "When you test Showhow on WhatsApp, you want to see the actual screen with names blurred—not just a wall of JSON. Instead of taking screenshots, we use the accessibility layout coordinates we already have to draw a live wireframe with every personal row blurred out, and we keep those names completely opaque to the cloud AI."
+
+---
+
+## CHG-014 — Shared Asset Collisions & Schema Filtering Across `/flows` and `/planner`
+- **Area:** Spec 03 — Shared Contract & Android Build
+- **The Problem (Simple & Technical):**
+  Mounting both `../../flows` and `../../planner` directly into Android `assets.srcDirs` keeps a single source of truth between Android, `/server`, and `/evals`, but immediately caused two issues:
+  1. Both folders contain a root `README.md`, failing `:app:mergeDebugAssets` with `Duplicate resources`.
+  2. `FlowAssets` loaded every `*.json` file except `flow.schema.json`, so adding `intent.schema.json` and `step.schema.json` to root assets would cause `FlowAssets` to attempt parsing planner schemas as guided flows.
+- **The Fix:**
+  1. Add `androidResources { ignoreAssetsPattern = "README.md" }` in `android/app/build.gradle.kts` so documentation files never collide or ship in the APK.
+  2. Update `FlowAssets.loadAll` to exclude all `*.schema.json` files (`!it.endsWith(".schema.json")`).
+- **Judge / Video Voiceover:**
+  > "Sharing our prompt and flow folders directly between Android, the Python server, and evals guarantees zero schema drift—and filtering out docs and `*.schema.json` at build and load time keeps the APK clean."
+
+---
+
+## CHG-015 — Client-vs-Server Fallback Timeout Race & Real-World Provider Latency
+- **Area:** Spec 03 — Resilience Chain & Provider Selection (Caught on Pixel 9a)
+- **The Problem (Simple & Technical):**
+  During live Pixel 9a testing, `gemini-3.5-flash` (with default thinking enabled) routinely hit the 5.0 s server timeout and `429 Too Many Requests`. When the server waited 5.0 s for Gemini to time out and then fell back to Sarvam (~0.3 s), total server wall time was ~5.3 s—exceeding the Android client's 5.0 s intent timeout. The phone cancelled the request 300 ms before Sarvam's valid answer returned, falsely showing *"I didn't understand, please say it again"* for `"Wifi on karna hain"`.
+- **The Fix:**
+  1. Promote `sarvam` (`sarvam-105b-conversations`, consistently **250–540 ms**, 100% schema-valid, built for Hindi/Hinglish) to `default` in `server/providers.toml`, with `gemini` (`gemini-3.5-flash-lite`) as fallback.
+  2. Give `server:auto` client timeouts (`8 s` intent / `9 s` step) enough headroom for a server-side primary timeout + fallback call to finish cleanly.
+- **Judge / Video Voiceover:**
+  > "Real-device testing caught a subtle timeout race: our phone gave up at 5 seconds right while the server was 300 milliseconds away from finishing a fallback to Sarvam. Making Sarvam our primary Indian-language model dropped response time from 5+ seconds to ~300 milliseconds, and widening the Auto timeout lets server fallbacks always complete."
+
+---
+
+## CHG-016 — Confidence Threshold Erasing Tailored `unsure` Gesture Hints
+- **Area:** Spec 03 — Resilience Chain & `PlannerSource` (Caught on Pixel 9a)
+- **The Problem (Simple & Technical):**
+  When the user is on the home screen and the Settings icon isn't on page 1, the planner correctly returns `action: "unsure"` with a helpful gesture hint (e.g., *"Swipe up from the bottom for all apps and open Settings"*). However, models naturally emit a low `confidence` score (e.g. `0.2`) when returning `unsure`. Both `Resilient.kt` (downgrading `confidence < 0.5` to `UNSURE_STEP`) and `PlannerSource.recordUnsure()` overwrote the model's tailored hint with the generic *"I'm not sure. Try scrolling up or down."*
+- **The Fix:**
+  Preserve the model's bilingual `out.hint` whenever `action == "unsure"` and both `hi` and `en` hints are non-empty, while still downgrading low-confidence `point` / `done` guesses to the generic safe fallback so the AI never rings a random button.
+- **Judge / Video Voiceover:**
+  > "Our safety threshold is meant to stop low-confidence guesses from ringing the wrong button—not to erase helpful gesture instructions when the model honestly says 'unsure'. Preserving custom hints on `unsure` turns dead ends on the home screen into clear physical guidance."
+
+---
+
+## CHG-017 — Generalizing Across OEM Interfaces Without Unopened-Screen Access
+- **Area:** Spec 03 — Cross-OEM Planner Generalization (Caught on Pixel 9a)
+- **The Problem (Simple & Technical):**
+  Android's `AccessibilityService` can only inspect the **single active window currently on screen**—it cannot peek at other home-screen pages, the closed app drawer, or unopened Settings submenus. Meanwhile, OEMs organize Settings differently (Pixel: `Network & internet → Internet → Wi-Fi`; Samsung: `Connections → Wi-Fi`; Xiaomi: top-level `Wi-Fi`). Without Android OS knowledge, the planner looked for the literal label `"Wi-Fi"` on Pixel's top-level Settings screen, returned `unsure` three times, and ended the session.
+- **The Fix:**
+  1. Pass non-PII device brand + Android OS version (`Build.MANUFACTURER` + `Build.VERSION.RELEASE`, e.g., `"Google / Android 16"`) in `StepRequest` so the planner knows which OEM UI conventions apply without any onboarding crawl.
+  2. Add three universal Android principles to `planner/step.prompt.md`: (a) match by parent category (`Network & internet`, `Connections`, `Display`, `Sound`) rather than exact leaf word, (b) use Quick Settings (slide down from top) or App Drawer → Settings (slide up from bottom) when on a home screen, and (c) use `"Search settings"` as the universal escape hatch on unfamiliar OEMs.
+  3. Place **Passive OEM Navigation Graph Learning** (recording anonymous, non-PII system menu transitions as users complete tasks) on the post-hackathon roadmap (see DEC-035).
+- **Judge / Video Voiceover:**
+  > "Android's security sandbox rightly prevents any app from peeking at unopened screens, and Samsung, Xiaomi, and Pixel all name their Settings menus differently. Instead of hardcoding one phone or forcing a tedious onboarding crawl, we pass the non-personal phone brand and Android version alongside three universal Android navigation rules—and our roadmap adds a passive navigation graph that learns OEM menu edges automatically as people use Showhow."
+
+---
+
+## CHG-018 — Scrollable App-Drawer Bailouts & Switch ON/OFF Blindness
+- **Area:** Spec 03 — `Sanitizer` & `PlannerSource` (Caught on Pixel 9a)
+- **The Problem (Simple & Technical):**
+  1. Scrolling down a long alphabetical app drawer to reach `S` for `Settings` takes 3–4 screen snapshots where `Settings` is not yet visible. Counting each scroll toward the 3-`unsure` session cap terminated the session mid-scroll before the user reached `Settings`.
+  2. `SanitizedElement` sent `{n, role, label}` without toggle state (`isChecked`), so the planner couldn't tell whether a switch like Wi-Fi was already ON or had just been toggled ON.
+- **The Fix:**
+  1. Capture non-PII `checked` (`true`/`false`) on checkable nodes in `SnapshotCapture` and extract it in `Sanitizer` for both standalone `Switch` widgets and Android Settings `LinearLayout` rows wrapping a child `Switch`.
+  2. Prefer the 1-swipe **Quick Settings** shortcut on the home screen for quick toggles (Wi-Fi, Bluetooth, Flashlight, etc.), point at `"Search apps"` in the app drawer when present (with a scroll/swipe fallback when absent), and allow up to `6` consecutive `unsure` scrolls on scrollable lists while keeping the strict `3`-`unsure` cap on static screens and contract violations.
+- **Judge / Video Voiceover:**
+  > "On a real phone, scrolling down 40 apps in the app drawer isn't getting stuck—it's just scrolling. We now prefer the 1-swipe Quick Settings shade for toggles, allow extra scrolls on scrollable lists before bailing out, and include switch ON/OFF state in the sanitized screen so Showhow knows the instant Wi-Fi is already on."
+
+---
+
+## CHG-019 — Stopping the AI From Blindly Ringing `<ITEM_1>` on Masked WhatsApp Contacts
+- **Area:** Spec 03 — Privacy-Preserving Human-in-the-Loop Guidance (Caught on Pixel 9a)
+- **The Problem (Simple & Technical):**
+  When guiding *"send a photo to someone on WhatsApp"*, Showhow correctly masked all chat contacts to `<ITEM_1>`, `<ITEM_2>`, `<ITEM_3>` for privacy, and once inside a chat it accurately rang `input_attach_button`, `pickfiletype_gallery_holder`, and `gallery_spinner`. However, on the WhatsApp chat list, the model blindly pointed at `<ITEM_1>` (the first contact on the page) because it couldn't tell which masked item was the intended recipient.
+- **The Fix:**
+  1. Explicitly forbid `action: "point"` on `<ITEM_n>` elements in `planner/step.prompt.md`, instructing the model to return `action: "unsure"` with a plain-language human-in-the-loop prompt asking the user to tap the contact or photo themselves.
+  2. Enforce this rule deterministically in `server/app/planner.py` (`_validate_step`): if any model attempts to `point` at an `<ITEM_n>` placeholder, the server rejects it and triggers the 1-shot repair retry so the user is always asked to choose their own contact/photo.
+- **Judge / Video Voiceover:**
+  > "Because Showhow masks WhatsApp contact names before anything leaves the phone, an AI shouldn't guess and ring the first person in your chat list. We enforced a hard server-side guardrail forbidding the model from pointing at any masked `<ITEM_n>` row—so Showhow asks you to tap the contact yourself, then immediately picks up to ring Attach, Gallery, and Send."

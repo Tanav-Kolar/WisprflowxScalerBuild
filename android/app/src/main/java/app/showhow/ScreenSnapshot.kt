@@ -35,6 +35,7 @@ data class UiElement(
     val bounds: Rect4,
     val canScrollForward: Boolean = false,
     val canScrollBackward: Boolean = false,
+    val checked: Boolean? = null,
 )
 
 /**

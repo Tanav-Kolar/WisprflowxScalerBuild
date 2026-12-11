@@ -16,18 +16,25 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,9 +53,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.showhow.model.ModelRegistry
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Translucent listening & guided-flow sheet over the current app.
@@ -65,6 +77,7 @@ class ListenSheetActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ModelRegistry.init(this)
         micGranted = hasMicPermission()
         flows = FlowAssets.loadAll(this)
         setContent { MaterialTheme { Sheet() } }
@@ -96,6 +109,75 @@ class ListenSheetActivity : ComponentActivity() {
     private fun Sheet() {
         var comingSoon by remember { mutableStateOf(false) }
         var showServiceOffWarning by remember { mutableStateOf(false) }
+        var queryText by remember { mutableStateOf("") }
+        var isRouting by remember { mutableStateOf(false) }
+        var feedbackBanner by remember { mutableStateOf<String?>(null) }
+        var feedbackIsError by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        val appName = stringResource(R.string.app_name)
+        val refusalHint = remember(appName) {
+            Hint(
+                hi = getString(R.string.refusal_hi, appName),
+                en = getString(R.string.refusal_en, appName),
+            )
+        }
+        val unclearHint = remember {
+            Hint(
+                hi = getString(R.string.unclear_hi),
+                en = getString(R.string.unclear_en),
+            )
+        }
+
+        fun submitQuery() {
+            val raw = queryText.trim()
+            if (raw.isEmpty() || isRouting) return
+            isRouting = true
+            feedbackIsError = false
+            feedbackBanner = getString(R.string.sheet_thinking)
+            scope.launch {
+                val router = IntentRouter(
+                    flows = flows,
+                    resilient = ModelRegistry.newResilient(),
+                    refusalHint = refusalHint,
+                    unclearHint = unclearHint,
+                )
+                when (val result = router.route(raw)) {
+                    is RouteResult.StartFlow -> {
+                        feedbackIsError = false
+                        feedbackBanner = getString(R.string.sheet_understood, result.flow.title.hi, result.flow.title.en)
+                        delay(650L)
+                        if (ShowhowService.startFlow(result.flow)) {
+                            finish()
+                        } else {
+                            showServiceOffWarning = true
+                            isRouting = false
+                        }
+                    }
+                    is RouteResult.OpenGoal -> {
+                        feedbackIsError = false
+                        feedbackBanner = getString(R.string.sheet_understood, result.goal, result.goal)
+                        delay(650L)
+                        if (ShowhowService.startPlannerGoal(result.goal)) {
+                            finish()
+                        } else {
+                            showServiceOffWarning = true
+                            isRouting = false
+                        }
+                    }
+                    is RouteResult.Refuse -> {
+                        feedbackIsError = true
+                        feedbackBanner = "${result.hint.hi}\n${result.hint.en}"
+                        isRouting = false
+                    }
+                    is RouteResult.Unclear -> {
+                        feedbackIsError = true
+                        feedbackBanner = "${result.hint.hi}\n${result.hint.en}"
+                        isRouting = false
+                    }
+                }
+            }
+        }
+
         val status = stringResource(
             when {
                 comingSoon -> R.string.sheet_coming_soon
@@ -114,7 +196,7 @@ class ListenSheetActivity : ComponentActivity() {
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
-                Modifier.fillMaxWidth().clickable(
+                Modifier.fillMaxWidth().imePadding().clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {},
@@ -122,19 +204,22 @@ class ListenSheetActivity : ComponentActivity() {
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             ) {
                 Column(
-                    Modifier.navigationBarsPadding().padding(24.dp),
+                    Modifier
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(status, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                     Box(
-                        Modifier.size(112.dp).clip(CircleShape)
+                        Modifier.size(96.dp).clip(CircleShape)
                             .background(Color(0xFFFFD600))
                             .border(3.dp, Color.Black, CircleShape)
                             .semantics { contentDescription = micDescription }
                             .clickable(role = Role.Button) {
                                 if (micGranted) {
-                                    comingSoon = true // NEEDS CLARIFICATION: no speech recognition until a later spec
+                                    comingSoon = true // NEEDS CLARIFICATION: no speech recognition until Spec 04
                                 } else if (micPermanentlyDenied) {
                                     openAppSettings()
                                 } else {
@@ -142,10 +227,50 @@ class ListenSheetActivity : ComponentActivity() {
                                 }
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Text("🎤", fontSize = 52.sp) }
+                    ) { Text("🎤", fontSize = 44.sp) }
                     if (!micGranted && micPermanentlyDenied) {
                         Button(onClick = ::openAppSettings) {
                             Text(stringResource(R.string.open_app_settings))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = queryText,
+                            onValueChange = { queryText = it },
+                            placeholder = { Text(stringResource(R.string.sheet_type_placeholder)) },
+                            singleLine = true,
+                            enabled = !isRouting,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitQuery() }),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = ::submitQuery,
+                            enabled = !isRouting && queryText.isNotBlank(),
+                            modifier = Modifier.heightIn(min = 52.dp),
+                        ) {
+                            Text(stringResource(R.string.sheet_send))
+                        }
+                    }
+
+                    feedbackBanner?.let { msg ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (feedbackIsError) Color(0xFFFFEBEE) else Color(0xFFFFF8D6),
+                        ) {
+                            Text(
+                                text = msg,
+                                modifier = Modifier.padding(12.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (feedbackIsError) MaterialTheme.colorScheme.error else Color.Black,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
 
