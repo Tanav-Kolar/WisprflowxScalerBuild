@@ -56,6 +56,13 @@ data class StepRequest(
     val device: String? = null,
 )
 
+/** Strictly typed STT payload. Holds WAV bytes in memory only; never logged or persisted. */
+class SttRequest(
+    val wavBytes: ByteArray,
+    val durationSec: Float,
+    val langHint: String? = null,
+)
+
 @Serializable
 data class ProviderInfo(
     val name: String,
@@ -198,6 +205,38 @@ object Egress {
         return env
     }
 
+    /**
+     * Uploads in-memory WAV audio to POST /v1/stt.
+     * Privacy: SendLog records ONLY "audio, N.N s", provider, latency, and transcript length —
+     * never audio bytes and never transcript text.
+     */
+    fun stt(
+        req: SttRequest,
+        provider: String? = null,
+        timeoutMs: Int = 8_000,
+    ): ServerEnvelope {
+        val env = postMultipartAudio(
+            path = "/v1/stt",
+            wavBytes = req.wavBytes,
+            langHint = req.langHint,
+            requestedProvider = provider,
+            timeoutMs = timeoutMs,
+        )
+        val textLen = env.result?.get("text")?.jsonPrimitive?.content?.length ?: 0
+        val outcome = if (env.error == null) "$textLen chars" else null
+        val summary = buildSummary(env, outcome = outcome)
+        val durationLabel = String.format(java.util.Locale.US, "audio, %.1f s", req.durationSec)
+        SendLog.recordEgress(
+            kind = "stt",
+            packageName = "app.showhow",
+            destination = Destination.SERVER,
+            payloadJson = durationLabel,
+            responseSummary = summary,
+            error = env.error,
+        )
+        return env
+    }
+
     private fun buildSummary(env: ServerEnvelope, outcome: String?): String {
         val parts = mutableListOf<String>()
         if (env.provider.isNotEmpty()) parts.add(env.provider)
@@ -221,6 +260,83 @@ object Egress {
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.outputStream.use { out ->
                     out.write(bodyJson.toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                if (code !in 200..299) {
+                    return ServerEnvelope(
+                        result = null,
+                        error = "provider_error",
+                        provider = requestedProvider.orEmpty(),
+                        model = "",
+                        latencyMs = elapsedMs,
+                        tokensIn = 0,
+                        tokensOut = 0,
+                    )
+                }
+                parseEnvelope(raw, elapsedMs, requestedProvider)
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: SocketTimeoutException) {
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            ServerEnvelope(
+                result = null,
+                error = "timeout",
+                provider = requestedProvider.orEmpty(),
+                model = "",
+                latencyMs = elapsedMs,
+                tokensIn = 0,
+                tokensOut = 0,
+            )
+        } catch (_: IOException) {
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            ServerEnvelope(
+                result = null,
+                error = "provider_error",
+                provider = requestedProvider.orEmpty(),
+                model = "",
+                latencyMs = elapsedMs,
+                tokensIn = 0,
+                tokensOut = 0,
+            )
+        }
+    }
+
+    private fun postMultipartAudio(
+        path: String,
+        wavBytes: ByteArray,
+        langHint: String?,
+        requestedProvider: String?,
+        timeoutMs: Int,
+    ): ServerEnvelope {
+        val startNs = System.nanoTime()
+        val boundary = "----ShowhowStt${System.nanoTime()}"
+        return try {
+            val conn = openConnection("${baseUrl.trimEnd('/')}$path", "POST", timeoutMs)
+            try {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                conn.outputStream.use { out ->
+                    fun writeField(name: String, value: String) {
+                        out.write("--$boundary\r\n".toByteArray(Charsets.UTF_8))
+                        out.write("Content-Disposition: form-data; name=\"$name\"\r\n\r\n".toByteArray(Charsets.UTF_8))
+                        out.write(value.toByteArray(Charsets.UTF_8))
+                        out.write("\r\n".toByteArray(Charsets.UTF_8))
+                    }
+                    if (!langHint.isNullOrBlank()) writeField("lang_hint", langHint)
+                    if (!requestedProvider.isNullOrBlank()) writeField("provider", requestedProvider)
+
+                    out.write("--$boundary\r\n".toByteArray(Charsets.UTF_8))
+                    out.write(
+                        "Content-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n"
+                            .toByteArray(Charsets.UTF_8),
+                    )
+                    out.write("Content-Type: audio/wav\r\n\r\n".toByteArray(Charsets.UTF_8))
+                    out.write(wavBytes)
+                    out.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
                 }
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
