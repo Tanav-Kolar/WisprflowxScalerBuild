@@ -296,3 +296,43 @@ This document records every major/pivotal decision made across security, privacy
 - **Why:** Practice runs and demo benchmarking benefit from persisted latency/provider telemetry, and prompt tuning occasionally needs full sanitized traces — without compromising the default zero-body-logging guarantee enforced by CI (`test_valid_intent_and_no_body_logged`).
 - **Jury Talking Point:** "By default, our server persists only anonymous latency and token telemetry—zero request or response bodies ever touch disk or stdout; full sanitized traces exist only behind an explicit, gitignored local dev flag."
 - **Implementation Anchor:** `server/app/planner.py` (`_record_call_logs`), `server/docker-compose.yml`, `server/.env.example`, `.gitignore` (`server/logs/`).
+
+## DEC-037 — Session-Scoped Live Call Mode with Barge-In (No Background Wake Words)
+- **Date:** 2026-12-11
+- **Category:** User Flow / Privacy & Masking / Accessibility
+- **Decision:** Start voice capture via explicit user tap on the mic (no wake words or background listening when idle). Once a guided session is active and `RECORD_AUDIO` is granted, keep a Boloma-style **Live Call Mode** active with a visible floating call bar (`सुन रहा हूँ…` / `Mute` / `Repeat` / `Stop`), hardware Acoustic Echo Cancellation (`VOICE_COMMUNICATION`), sustained-speech **barge-in** that immediately interrupts TTS, and **automatic mic pause** whenever the user enters a `Blocked` (banking/UPI/password) app. An in-memory main-screen toggle lets users turn Live Call Mode off to revert to strict push-to-talk.
+- **Why:** First-time smartphone users naturally ask follow-up questions or say "stop" / "repeat" mid-task rather than repeatedly hunting for a sheet button — making guidance feel like a calm phone call with a family member. Scoping the live mic strictly to active sessions with a visible call bar, one-tap mute, and automatic pause on sensitive apps preserves full transparency and privacy (zero background listening).
+- **Jury Talking Point:** "Showhow feels like a live phone call while it guides you—you can interrupt or ask a follow-up mid-step—yet it never listens in the background when idle, shows a live call bar with one-tap mute, and automatically mutes the mic the instant you open a banking or password screen."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/voice/Recorder.kt` (`CallMicLoop`), `android/app/src/main/java/app/showhow/ShowhowService.kt`, `android/app/src/main/java/app/showhow/Overlay.kt` (`CallBarState`).
+
+## DEC-038 — RAM-Only Audio Buffers & Zero Server Audio/Transcript Retention
+- **Date:** 2026-12-11
+- **Category:** Privacy & Masking / Data Storage
+- **Decision:** Hold all recorded PCM and encoded WAV bytes strictly in RAM, overwrite buffers with zeros (`fill(0)`) in `finally` blocks as soon as transcription returns or fails, and enforce a 1 MiB cap + zero body/transcript/audio logging on `POST /v1/stt`.
+- **Why:** Voice recordings can carry ambient family conversations or accidental PII. Never writing audio to temp files on the phone or disk/logs on the server preserves Showhow's zero-persistence guarantee.
+- **Jury Talking Point:** "Your voice never touches disk on the phone or on our server—audio lives only in RAM for the few seconds of transcription and is wiped immediately afterward."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/voice/PcmWav.kt`, `android/app/src/main/java/app/showhow/voice/Recorder.kt`, `server/app/voice.py`, `server/tests/test_server.py` (`test_stt_valid_and_no_audio_or_transcript_logged`).
+
+## DEC-039 — On-Device Android TTS as Default Spoken Guidance
+- **Date:** 2026-12-11
+- **Category:** Architecture / Accessibility
+- **Decision:** Use on-device `AndroidTts` (`USAGE_ASSISTANCE_ACCESSIBILITY` stream, Hindi at `0.85x` speech rate, falling back to English with a one-line Hindi voice-pack install note) as the default `Speaker`, guarded by `SpeakDeduper` so hints speak only when the step or effective message changes. Defer optional `ServerTts` (Part B) until on-device Hindi quality is evaluated on the Pixel 9a.
+- **Why:** On-device TTS has near-zero latency, works offline (airplane mode), avoids extra server hops/costs on every step, and uses the accessibility audio stream so hints remain audible over the app underneath.
+- **Jury Talking Point:** "Spoken guidance runs right on the phone in slower, clear Hindi over the accessibility audio stream—instant, private, and working even in airplane mode."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/voice/Speaker.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt`, `android/app/src/main/java/app/showhow/MainActivity.kt`.
+
+## DEC-040 — STT Fallback Order: Server (Sarvam `saaras:v4` Code-Mix) → On-Device Android
+- **Date:** 2026-12-11
+- **Category:** Architecture / User Flow
+- **Decision:** Default STT to `ServerStt` (`server:sarvam`, `saaras:v4` with `mode="codemix"` and `language_code="unknown"`, 8 s timeout), automatically falling back to `OnDeviceStt` (`ondevice:android` via `createOnDeviceSpeechRecognizer` + in-memory `ParcelFileDescriptor` pipe on API 33+, never silently falling back to cloud Google STT) on error or timeout. Expose an in-memory debug picker row for comparing both backends.
+- **Why:** Indian users naturally mix Hindi and English in the same sentence ("Settings mein wifi chalu karna hai"), where Sarvam `saaras:v4` codemix excels; falling back to strictly on-device recognition preserves resilience on flaky networks and offline demos without violating data-egress guarantees.
+- **Jury Talking Point:** "We use Sarvam's code-mix model first so natural Hinglish works out of the box, and automatically fall back to strictly on-device Android speech recognition if the network drops."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/voice/SpeechToText.kt` (`ResilientStt`, `ServerStt`, `OnDeviceStt`), `server/providers.toml` (`[stt]`), `server/app/voice.py`.
+
+## DEC-041 — Metadata-Only Sends Log Entries for Voice (`audio, N.N s`)
+- **Date:** 2026-12-11
+- **Category:** Privacy & Masking
+- **Decision:** Record every `Egress.stt` upload in `SendLog` as `destination = SERVER`, `kind = "stt"`, `payloadJson = "audio, N.N s"`, plus provider, latency, and transcript character count (`"N chars"`) — never storing raw audio bytes or transcript text in `SendLog`.
+- **Why:** "What Showhow sends" gives users full transparency into every network call without turning the audit log itself into a voice or transcript retention store.
+- **Jury Talking Point:** "In 'What Showhow sends', voice uploads show up honestly as 'audio, 2.4 s' with provider and latency—never storing your audio or what you said."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/net/Egress.kt` (`Egress.stt`).

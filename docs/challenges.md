@@ -235,3 +235,32 @@ A running log of real-world Android, accessibility, privacy, and UX challenges c
   2. Enforce this rule deterministically in `server/app/planner.py` (`_validate_step`): if any model attempts to `point` at an `<ITEM_n>` placeholder, the server rejects it and triggers the 1-shot repair retry so the user is always asked to choose their own contact/photo.
 - **Judge / Video Voiceover:**
   > "Because Showhow masks WhatsApp contact names before anything leaves the phone, an AI shouldn't guess and ring the first person in your chat list. We enforced a hard server-side guardrail forbidding the model from pointing at any masked `<ITEM_n>` row—so Showhow asks you to tap the contact yourself, then immediately picks up to ring Attach, Gallery, and Send."
+
+---
+
+## CHG-020 — Full-Duplex Live Call Mode, Barge-In Echo Prevention & Auto-Mute on Private Apps
+- **Area:** Spec 04 — Live Call Companion (`CallMicLoop`, `AndroidTts`, `ShowhowService`, `Overlay`)
+- **The Problem (Simple & Technical):**
+  A one-shot push-to-talk mic forces older users to reopen the sheet every time they want to ask a follow-up, say *"repeat"*, or say *"stop"* mid-task. Keeping the mic live during a session creates three real-world hazards:
+  1. **Self-echo:** While TTS speaks over the speakerphone, an open mic hears Showhow's own voice and triggers false transcriptions or barge-ins.
+  2. **First-syllable clipping:** Starting recording only *after* barge-in triggers cuts off the opening word (*"ruko…"* or *"nahi…"*).
+  3. **Privacy over sensitive apps:** Leaving a live mic open if the user wanders into a banking/UPI/password app violates trust.
+- **The Fix:**
+  1. Use Android's `AudioSource.VOICE_COMMUNICATION` with hardware `AcousticEchoCanceler` and `NoiseSuppressor`, paired with a sustained-speech `BargeInDetector` (220 ms above `max(0.045, 3x noiseFloor)`) that stops TTS immediately and prepends a 320 ms in-memory pre-roll ring buffer.
+  2. Draw a visible `TYPE_ACCESSIBILITY_OVERLAY` floating Call Bar (`सुन रहा हूँ…` / `Mute` / `Repeat` / `Stop`) whenever a session runs, and **automatically pause the mic** whenever `StepDecision.Blocked` is active or `ListenSheetActivity` is open.
+  3. Gate `Unclear` auto-re-arm behind TTS `onDone` so Showhow never records its own *"please say it again"* prompt.
+- **Judge / Video Voiceover:**
+  > "Showhow stays on the line with you like a calm phone call—you can interrupt it mid-sentence or say 'repeat' hands-free—using Android's VoIP echo cancellation and a 320-millisecond pre-roll buffer so nothing gets clipped. And the instant you open a banking or password app, Showhow automatically pauses the mic and shows a lock icon."
+
+---
+
+## CHG-021 — TV Background Noise VAD Calibration & Zero-Disk On-Device STT Fallback
+- **Area:** Spec 04 — `SilenceDetector`, `OnDeviceStt`, & `AndroidManifest`
+- **The Problem (Simple & Technical):**
+  1. **Fixed silence threshold vs. TV noise:** Indian living rooms often have a TV or fan running. A fixed RMS silence threshold never detects end-of-speech over TV noise (stalling until the 10 s cap), while a high threshold misses soft-spoken elders.
+  2. **Zero-disk offline fallback:** `ServerStt` captures in-memory `PcmAudio` and falls back to `OnDeviceStt` on error/timeout. Writing a temp WAV file to feed Android's offline `SpeechRecognizer` would violate our zero-disk-storage boundary, and Android 11+ hides `TTS_SERVICE` and `RecognitionService` without explicit `<queries>` entries.
+- **The Fix:**
+  1. Calibrate an adaptive ambient noise floor over the opening ~240 ms of recording (`speechThreshold = max(0.025, 2.4x noiseFloor)`), backed by synthetic TV-noise unit tests in `VoiceTest.kt`.
+  2. Feed in-memory `PcmAudio` to `SpeechRecognizer.createOnDeviceSpeechRecognizer` (API 33+) through an OS kernel pipe (`ParcelFileDescriptor.createPipe()`) — zero disk writes — never falling back silently to cloud Google STT, and declare `TTS_SERVICE` + `RecognitionService` in `<queries>`.
+- **Judge / Video Voiceover:**
+  > "In a real living room with a TV playing, a fixed silence threshold breaks. Our recorder calibrates to the room's background noise in the first quarter-second, and if the cloud STT times out, we pipe the in-memory audio straight into Android's offline recognizer through a kernel pipe—so not a single byte of audio ever touches disk."
