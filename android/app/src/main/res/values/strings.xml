@@ -67,4 +67,22 @@
     <string name="refusal_en">You must do this step yourself. Never share an OTP or PIN with anyone, including %1$s.</string>
     <string name="unclear_hi">समझ नहीं आया, फिर से कहिए</string>
     <string name="unclear_en">I didn\'t understand, please say it again</string>
+    <string name="sheet_speak_prompt">बोलिए… / Speak…</string>
+    <string name="sheet_transcribing">समझ रहा हूँ… / Listening…</string>
+    <string name="sheet_you_said">आपने कहा: %1$s\nYou said: %1$s</string>
+    <string name="sheet_stt_error">आवाज़ समझ नहीं आई, फिर कोशिश करें\nCouldn\'t hear clearly, please try again</string>
+    <string name="sheet_say_again_button">दोबारा सुनाइए / Say it again</string>
+    <string name="sheet_stop_button">रोकें / Stop</string>
+    <string name="sheet_active_heading">मदद चल रही है / Guide is active</string>
+    <string name="main_speak_hints">आवाज़ में बताएँ / Speak hints</string>
+    <string name="main_live_call_mode">कॉल मोड (लगातार सुनें) / Live call mode</string>
+    <string name="main_hindi_tts_missing">Hindi voice data is not installed. Install it in Android Settings → System → Languages → Text-to-speech.</string>
+    <string name="debug_stt_picker">Speech-to-text (STT)</string>
+    <string name="debug_stt_server">Server (Sarvam)</string>
+    <string name="debug_stt_ondevice">On-device (Android)</string>
+    <string name="call_status_listening">सुन रहा हूँ…</string>
+    <string name="call_status_speaking">बोल रहा हूँ…</string>
+    <string name="call_status_thinking">समझ रहा हूँ…</string>
+    <string name="call_status_muted">माइक बंद</string>
+    <string name="call_status_private">निजी ऐप · माइक रुका</string>
 </resources>

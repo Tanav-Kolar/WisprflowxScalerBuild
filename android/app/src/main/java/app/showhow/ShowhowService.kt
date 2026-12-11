@@ -1,8 +1,10 @@
 package app.showhow
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -17,10 +19,19 @@ import app.showhow.model.ModelRegistry
 import app.showhow.sanitizer.SanitizeResult
 import app.showhow.sanitizer.Sanitizer
 import app.showhow.sanitizer.SendLog
+import app.showhow.voice.AndroidTts
+import app.showhow.voice.CallMicLoop
+import app.showhow.voice.MidSessionCommand
+import app.showhow.voice.PcmAudio
+import app.showhow.voice.SpeakDeduper
+import app.showhow.voice.SttResult
+import app.showhow.voice.VoiceCommands
+import app.showhow.voice.VoiceRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** Read-only: this service never executes actions or gestures on the user's behalf. */
 class ShowhowService : AccessibilityService() {
@@ -40,6 +51,20 @@ class ShowhowService : AccessibilityService() {
 
         /** True while a guided flow session is currently active. */
         var isSessionActive by mutableStateOf(false)
+            private set
+
+        /** Spoken hints toggle (in-memory only, defaults ON per Spec 04). */
+        var speakHints by mutableStateOf(true)
+
+        /** Live call companion mode (in-memory only, defaults ON when mic permission is granted). */
+        var liveCallMode by mutableStateOf(true)
+
+        /** True when the user muted the live-call mic for the current session. */
+        var isMicMuted by mutableStateOf(false)
+            private set
+
+        /** False if Android TTS reports no Hindi voice installed (MainActivity shows install note). */
+        var hindiTtsAvailable by mutableStateOf(true)
             private set
 
         /** Debug-only screen-tree / click logcat toggle; kept in memory so it resets to off on restart. */
@@ -85,6 +110,31 @@ class ShowhowService : AccessibilityService() {
             instance?.endSession()
         }
 
+        fun speakNow(hint: Hint, onDone: (() -> Unit)? = null) {
+            val svc = instance
+            if (svc != null && speakHints) {
+                svc.speakDirect(hint, onDone)
+            } else {
+                onDone?.invoke()
+            }
+        }
+
+        fun stopSpeaking() {
+            instance?.tts?.stop()
+        }
+
+        fun repeatLastHint() {
+            instance?.repeatCurrentHint()
+        }
+
+        fun toggleMicMute() {
+            instance?.onToggleMute()
+        }
+
+        fun pauseCallMicForSheet(paused: Boolean) {
+            instance?.setSheetMicPause(paused)
+        }
+
         /**
          * Closes the sheet, waits for the underlying app to regain focus, snapshots + audits it,
          * logs to [SendLog], and opens [SendsActivity] on that entry.
@@ -106,13 +156,29 @@ class ShowhowService : AccessibilityService() {
 
     private var overlay: Overlay? = null
     private var engine: StepEngine? = null
+    private var tts: AndroidTts? = null
+    private val speakDeduper = SpeakDeduper()
+    private var lastSpokenHint: Hint? = null
+    private var callMicLoop: CallMicLoop? = null
+    private var pausedForBlocked = false
+    private var pausedForSheet = false
+    private var handlingCallUtterance = false
+    private var cachedFlows: List<Flow> = emptyList()
 
     private val settleRunnable = Runnable { onScreenSettled() }
 
     override fun onServiceConnected() {
         instance = this
         isConnected = true
-        overlay = Overlay(context = this)
+        cachedFlows = FlowAssets.loadAll(this)
+        tts = AndroidTts(this)
+        hindiTtsAvailable = tts?.hindiVoiceAvailable ?: true
+        overlay = Overlay(
+            context = this,
+            onStopClicked = { endSession() },
+            onRepeatClicked = { repeatCurrentHint() },
+            onMuteToggled = { onToggleMute() },
+        )
         accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
     }
 
@@ -151,9 +217,7 @@ class ShowhowService : AccessibilityService() {
                     val decision = activeEngine.onInteraction(interaction)
                     if (decision is StepDecision.Done) {
                         logDecision(decision, activeEngine.lastSnapshot)
-                        isSessionActive = false
-                        overlay?.showDoneAndAutoHide()
-                        engine = null
+                        completeSessionWithVoice()
                     }
                 }
             }
@@ -175,7 +239,8 @@ class ShowhowService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         endSession()
-        endSession()
+        tts?.shutdown()
+        tts = null
         serviceScope.cancel()
         SendLog.clear()
         setRecording(false)
@@ -186,7 +251,8 @@ class ShowhowService : AccessibilityService() {
 
     override fun onDestroy() {
         endSession()
-        endSession()
+        tts?.shutdown()
+        tts = null
         serviceScope.cancel()
         SendLog.clear()
         setRecording(false)
@@ -199,9 +265,13 @@ class ShowhowService : AccessibilityService() {
     private fun beginSession(flow: Flow) {
         endSession()
         SendLog.resetSessionDedupe()
+        speakDeduper.reset()
+        lastSpokenHint = null
         val homePkg = resolveHomePackage()
         engine = StepEngine(flowId = flow.id, source = JsonFlowSource(flow, homePackage = homePkg))
         isSessionActive = true
+        startCallMicIfAllowed()
+        updateCallBar()
         // Wait briefly for ListenSheetActivity.finish() to return focus to the app underneath.
         scheduleSettle(START_DELAY_MS)
     }
@@ -230,7 +300,27 @@ class ShowhowService : AccessibilityService() {
         activePlanner = planner
         engine = StepEngine(flowId = "planner:$goal", source = planner)
         isSessionActive = true
+        speakDeduper.reset()
+        lastSpokenHint = null
+        startCallMicIfAllowed()
+        updateCallBar()
         scheduleSettle(START_DELAY_MS)
+    }
+
+    private fun completeSessionWithVoice() {
+        stopCallMic()
+        activePlanner?.cancel()
+        activePlanner = null
+        engine = null
+        isSessionActive = false
+        pausedForBlocked = false
+        val doneHint = Hint(
+            hi = getString(R.string.overlay_complete_hi),
+            en = getString(R.string.overlay_complete_en),
+        )
+        overlay?.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
+        overlay?.showDoneAndAutoHide()
+        speakIfChanged("done", doneHint)
     }
 
     private fun resolveHomePackage(): String? {
@@ -242,12 +332,200 @@ class ShowhowService : AccessibilityService() {
 
     private fun endSession() {
         mainHandler.removeCallbacks(settleRunnable)
+        stopCallMic()
+        tts?.stop()
+        speakDeduper.reset()
+        lastSpokenHint = null
+        pausedForBlocked = false
+        isMicMuted = false
         activePlanner?.cancel()
         activePlanner = null
         engine?.stop()
         engine = null
         isSessionActive = false
         overlay?.hideAll()
+    }
+
+    private fun hasMicPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun startCallMicIfAllowed() {
+        stopCallMic()
+        pausedForBlocked = false
+        isMicMuted = false
+        if (!liveCallMode || !hasMicPermission()) return
+        val loop = CallMicLoop(
+            isAssistantSpeaking = { tts?.isSpeaking == true },
+            onBargeIn = {
+                mainHandler.post {
+                    tts?.stop()
+                    updateCallBar()
+                }
+            },
+            onUtterance = { audio -> handleLiveCallUtterance(audio) },
+        )
+        callMicLoop = loop
+        loop.setPaused(pausedForSheet || pausedForBlocked || isMicMuted)
+        loop.start()
+    }
+
+    private fun stopCallMic() {
+        callMicLoop?.stop()
+        callMicLoop = null
+    }
+
+    private fun setSheetMicPause(paused: Boolean) {
+        pausedForSheet = paused
+        syncCallMicPause()
+    }
+
+    private fun onToggleMute() {
+        isMicMuted = !isMicMuted
+        syncCallMicPause()
+        updateCallBar()
+    }
+
+    private fun syncCallMicPause() {
+        callMicLoop?.setPaused(pausedForSheet || pausedForBlocked || isMicMuted || handlingCallUtterance)
+    }
+
+    private fun updateCallBar() {
+        val ov = overlay ?: return
+        if (!isSessionActive) {
+            ov.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
+            return
+        }
+        val micCapable = liveCallMode && hasMicPermission()
+        val state = when {
+            pausedForBlocked -> CallBarState.PRIVATE_PAUSED
+            handlingCallUtterance -> CallBarState.THINKING
+            tts?.isSpeaking == true -> CallBarState.SPEAKING
+            !micCapable || isMicMuted -> CallBarState.MUTED
+            else -> CallBarState.LISTENING
+        }
+        ov.setCallBarState(state, showMuteButton = micCapable && !pausedForBlocked)
+    }
+
+    private fun speakDirect(hint: Hint, onDone: (() -> Unit)? = null) {
+        val engineTts = tts
+        hindiTtsAvailable = engineTts?.hindiVoiceAvailable ?: true
+        if (!speakHints || engineTts == null) {
+            onDone?.invoke()
+            return
+        }
+        lastSpokenHint = hint
+        engineTts.speak(hint) {
+            mainHandler.post {
+                updateCallBar()
+                onDone?.invoke()
+            }
+        }
+        updateCallBar()
+    }
+
+    private fun speakIfChanged(key: String, hint: Hint) {
+        lastSpokenHint = hint
+        val engineTts = tts
+        hindiTtsAvailable = engineTts?.hindiVoiceAvailable ?: true
+        if (!speakHints || engineTts == null) return
+        if (!speakDeduper.shouldSpeak(key, hint)) return
+        engineTts.speak(hint) {
+            mainHandler.post { updateCallBar() }
+        }
+        updateCallBar()
+    }
+
+    private fun repeatCurrentHint() {
+        val hint = lastSpokenHint ?: return
+        speakDirect(hint)
+    }
+
+    private fun handleLiveCallUtterance(audio: PcmAudio) {
+        if (!isSessionActive || handlingCallUtterance) {
+            audio.clear()
+            return
+        }
+        handlingCallUtterance = true
+        mainHandler.post {
+            syncCallMicPause()
+            updateCallBar()
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            val sttResult = try {
+                VoiceRegistry.buildStt(this@ShowhowService).transcribe(audio, langHint = "unknown")
+            } finally {
+                audio.clear()
+            }
+            mainHandler.post {
+                if (!isSessionActive) {
+                    handlingCallUtterance = false
+                    return@post
+                }
+                if (sttResult is SttResult.Ok) {
+                    when (val cmd = VoiceCommands.classify(sttResult.text)) {
+                        MidSessionCommand.Stop -> {
+                            handlingCallUtterance = false
+                            endSession()
+                        }
+                        MidSessionCommand.Repeat -> {
+                            handlingCallUtterance = false
+                            syncCallMicPause()
+                            repeatCurrentHint()
+                        }
+                        is MidSessionCommand.Utterance -> {
+                            if (cmd.text.isBlank()) {
+                                handlingCallUtterance = false
+                                syncCallMicPause()
+                                updateCallBar()
+                            } else {
+                                routeMidSessionUtterance(cmd.text)
+                            }
+                        }
+                    }
+                } else {
+                    handlingCallUtterance = false
+                    syncCallMicPause()
+                    updateCallBar()
+                }
+            }
+        }
+    }
+
+    private fun routeMidSessionUtterance(text: String) {
+        val appName = getString(R.string.app_name)
+        val refusalHint = Hint(
+            hi = getString(R.string.refusal_hi, appName),
+            en = getString(R.string.refusal_en, appName),
+        )
+        val unclearHint = Hint(
+            hi = getString(R.string.unclear_hi),
+            en = getString(R.string.unclear_en),
+        )
+        serviceScope.launch {
+            ModelRegistry.init(this@ShowhowService)
+            val router = IntentRouter(
+                flows = cachedFlows,
+                resilient = ModelRegistry.newResilient(),
+                refusalHint = refusalHint,
+                unclearHint = unclearHint,
+            )
+            val result = router.route(text)
+            handlingCallUtterance = false
+            if (!isSessionActive) return@launch
+            when (result) {
+                is RouteResult.StartFlow -> beginSession(result.flow)
+                is RouteResult.OpenGoal -> beginPlannerSession(result.goal)
+                is RouteResult.Refuse -> {
+                    overlay?.showSay(result.hint, autoHide = false)
+                    speakDirect(result.hint)
+                }
+                is RouteResult.Unclear -> {
+                    speakDirect(result.hint)
+                }
+            }
+            syncCallMicPause()
+            updateCallBar()
+        }
     }
 
     private fun scheduleSettle(delayMs: Long) {
@@ -313,21 +591,34 @@ class ShowhowService : AccessibilityService() {
     private fun renderDecision(decision: StepDecision, snapshot: ScreenSnapshot) {
         val ov = overlay ?: return
         val appName = getString(R.string.app_name)
+
+        // Auto-pause live-call mic on blocked/private screens (banking, UPI, password) and resume on leaving.
+        val isBlocked = decision is StepDecision.Blocked
+        if (pausedForBlocked != isBlocked) {
+            pausedForBlocked = isBlocked
+            syncCallMicPause()
+            updateCallBar()
+        }
+
         when (decision) {
             is StepDecision.Show -> {
                 val target = snapshot.elementById(decision.targetElementId)
                 if (target != null && isMeaningfullyVisible(target.bounds)) {
                     ov.showRingAndHint(target.bounds, decision.hint)
+                    speakIfChanged("show:${decision.stepId}", decision.hint)
                 } else {
                     val canScroll = snapshot.elements.any { it.scrollable && it.visible }
                     if (canScroll) {
                         val (hi, en) = scrollHintFor(snapshot, clippedTarget = target?.bounds)
                         ov.showMessage(hi = hi, en = en)
+                        speakIfChanged("show_scroll:${decision.stepId}", Hint(hi = hi, en = en))
                     } else {
-                        ov.showMessage(
+                        val notFoundHint = Hint(
                             hi = getString(R.string.overlay_not_found_hi),
                             en = getString(R.string.overlay_not_found_en),
                         )
+                        ov.showMessage(hi = notFoundHint.hi, en = notFoundHint.en)
+                        speakIfChanged("show_not_found:${decision.stepId}", notFoundHint)
                     }
                 }
             }
@@ -351,16 +642,20 @@ class ShowhowService : AccessibilityService() {
                     en = getString(R.string.overlay_not_found_en)
                 }
                 ov.showMessage(hi = hi, en = en, preserveRing = decision.preserveRing)
+                speakIfChanged("not_found:${decision.stepId}", Hint(hi = hi, en = en))
             }
 
             is StepDecision.Say -> {
                 if (decision.endsSession) {
+                    stopCallMic()
                     activePlanner?.cancel()
                     activePlanner = null
                     engine = null
                     isSessionActive = false
+                    ov.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
                 }
                 ov.showSay(decision.hint, autoHide = decision.endsSession)
+                speakIfChanged("say:${decision.endsSession}", decision.hint)
             }
 
             is StepDecision.OffPath -> {
@@ -374,19 +669,20 @@ class ShowhowService : AccessibilityService() {
                 } else {
                     ov.showMessage(hi = offPathHint.hi, en = offPathHint.en)
                 }
+                speakIfChanged("off_path", offPathHint)
             }
 
             is StepDecision.Blocked -> {
-                ov.showMessage(
+                val blockedHint = Hint(
                     hi = getString(R.string.overlay_blocked_hi, appName),
                     en = getString(R.string.overlay_blocked_en, appName),
                 )
+                ov.showMessage(hi = blockedHint.hi, en = blockedHint.en)
+                speakIfChanged("blocked", blockedHint)
             }
 
             is StepDecision.Done -> {
-                engine = null
-                isSessionActive = false
-                ov.showDoneAndAutoHide()
+                completeSessionWithVoice()
             }
         }
     }

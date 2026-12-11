@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import app.showhow.model.ModelRegistry
 import app.showhow.model.OnDeviceBackend
 import app.showhow.net.Egress
+import app.showhow.voice.OnDeviceStt
+import app.showhow.voice.VoiceRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,6 +70,27 @@ class MainActivity : ComponentActivity() {
             }
             OutlinedButton(onClick = { startActivity(Intent(this@MainActivity, SendsActivity::class.java)) }) {
                 Text(stringResource(R.string.what_sends_button, appName))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(
+                    checked = ShowhowService.speakHints,
+                    onCheckedChange = { ShowhowService.speakHints = it },
+                )
+                Text(stringResource(R.string.main_speak_hints))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(
+                    checked = ShowhowService.liveCallMode,
+                    onCheckedChange = { ShowhowService.liveCallMode = it },
+                )
+                Text(stringResource(R.string.main_live_call_mode))
+            }
+            if (!ShowhowService.hindiTtsAvailable) {
+                Text(
+                    stringResource(R.string.main_hindi_tts_missing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             Text(
                 stringResource(R.string.setup_both_toggles_note, appName),
@@ -165,6 +188,22 @@ class MainActivity : ComponentActivity() {
                     val suffix = if (onDeviceOk) "" else " — ${ModelRegistry.onDeviceUnavailableReason()}"
                     Text("${stringResource(R.string.debug_model_ondevice)}$suffix")
                 },
+            )
+        }
+
+        Text(stringResource(R.string.debug_stt_picker), style = MaterialTheme.typography.titleSmall)
+        val onDeviceSttOk = remember { OnDeviceStt.isAvailable(this@MainActivity) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = VoiceRegistry.selectedSttId == VoiceRegistry.SERVER_SARVAM,
+                onClick = { VoiceRegistry.selectStt(VoiceRegistry.SERVER_SARVAM) },
+                label = { Text(stringResource(R.string.debug_stt_server)) },
+            )
+            FilterChip(
+                selected = VoiceRegistry.selectedSttId == VoiceRegistry.ON_DEVICE,
+                onClick = { if (onDeviceSttOk) VoiceRegistry.selectStt(VoiceRegistry.ON_DEVICE) },
+                enabled = onDeviceSttOk,
+                label = { Text(stringResource(R.string.debug_stt_ondevice)) },
             )
         }
     }

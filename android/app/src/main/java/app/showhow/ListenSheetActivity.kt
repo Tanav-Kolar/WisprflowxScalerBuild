@@ -9,6 +9,11 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,7 +44,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -58,6 +66,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.showhow.model.ModelRegistry
+import app.showhow.voice.Recorder
+import app.showhow.voice.SttResult
+import app.showhow.voice.VoiceRegistry
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -70,9 +82,14 @@ class ListenSheetActivity : ComponentActivity() {
     private var micPermanentlyDenied by mutableStateOf(false)
     private var flows by mutableStateOf<List<Flow>>(emptyList())
 
+    private var pendingStartRecording by mutableStateOf(false)
+
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micGranted = granted
         micPermanentlyDenied = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+        if (granted) {
+            pendingStartRecording = true
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,6 +104,13 @@ class ListenSheetActivity : ComponentActivity() {
         super.onResume()
         micGranted = hasMicPermission()
         if (micGranted) micPermanentlyDenied = false
+        ShowhowService.stopSpeaking()
+        ShowhowService.pauseCallMicForSheet(true)
+    }
+
+    override fun onPause() {
+        ShowhowService.pauseCallMicForSheet(false)
+        super.onPause()
     }
 
     private fun hasMicPermission(): Boolean =
@@ -107,12 +131,17 @@ class ListenSheetActivity : ComponentActivity() {
 
     @Composable
     private fun Sheet() {
-        var comingSoon by remember { mutableStateOf(false) }
         var showServiceOffWarning by remember { mutableStateOf(false) }
         var queryText by remember { mutableStateOf("") }
+        var isRecording by remember { mutableStateOf(false) }
+        var isTranscribing by remember { mutableStateOf(false) }
         var isRouting by remember { mutableStateOf(false) }
+        var heardText by remember { mutableStateOf<String?>(null) }
         var feedbackBanner by remember { mutableStateOf<String?>(null) }
         var feedbackIsError by remember { mutableStateOf(false) }
+        var autoRearmCount by remember { mutableIntStateOf(0) }
+        val recorder = remember { Recorder() }
+        var voiceJob by remember { mutableStateOf<Job?>(null) }
         val scope = rememberCoroutineScope()
         val appName = stringResource(R.string.app_name)
         val refusalHint = remember(appName) {
@@ -128,8 +157,17 @@ class ListenSheetActivity : ComponentActivity() {
             )
         }
 
-        fun submitQuery() {
-            val raw = queryText.trim()
+        DisposableEffect(Unit) {
+            onDispose {
+                recorder.requestStop()
+                voiceJob?.cancel()
+            }
+        }
+
+        lateinit var startVoiceCapture: () -> Unit
+
+        fun routeText(rawInput: String, fromVoice: Boolean) {
+            val raw = rawInput.trim()
             if (raw.isEmpty() || isRouting) return
             isRouting = true
             feedbackIsError = false
@@ -168,19 +206,96 @@ class ListenSheetActivity : ComponentActivity() {
                         feedbackIsError = true
                         feedbackBanner = "${result.hint.hi}\n${result.hint.en}"
                         isRouting = false
+                        ShowhowService.speakNow(result.hint)
                     }
                     is RouteResult.Unclear -> {
                         feedbackIsError = true
                         feedbackBanner = "${result.hint.hi}\n${result.hint.en}"
                         isRouting = false
+                        val shouldRearm = fromVoice && autoRearmCount == 0
+                        if (shouldRearm) {
+                            autoRearmCount += 1
+                            // Wait for TTS "say it again" to finish before re-arming mic so Showhow never records itself.
+                            var rearmed = false
+                            val triggerRearm = {
+                                if (!rearmed && !isFinishing) {
+                                    rearmed = true
+                                    startVoiceCapture()
+                                }
+                            }
+                            ShowhowService.speakNow(result.hint) {
+                                runOnUiThread { triggerRearm() }
+                            }
+                            delay(3_200L)
+                            triggerRearm()
+                        } else {
+                            ShowhowService.speakNow(result.hint)
+                        }
                     }
                 }
             }
         }
 
+        startVoiceCapture = {
+            if (isRecording) {
+                recorder.requestStop()
+            } else if (!isTranscribing && !isRouting) {
+                ShowhowService.stopSpeaking()
+                isRecording = true
+                heardText = null
+                feedbackBanner = null
+                feedbackIsError = false
+                voiceJob?.cancel()
+                voiceJob = scope.launch {
+                    val audio = recorder.recordUtterance()
+                    isRecording = false
+                    if (audio == null) {
+                        feedbackIsError = true
+                        feedbackBanner = getString(R.string.sheet_stt_error)
+                        return@launch
+                    }
+                    isTranscribing = true
+                    val sttResult = try {
+                        VoiceRegistry.buildStt(this@ListenSheetActivity).transcribe(audio, langHint = "unknown")
+                    } finally {
+                        audio.clear()
+                    }
+                    isTranscribing = false
+                    when (sttResult) {
+                        is SttResult.Ok -> {
+                            heardText = sttResult.text
+                            routeText(sttResult.text, fromVoice = true)
+                        }
+                        is SttResult.Error -> {
+                            feedbackIsError = true
+                            feedbackBanner = getString(R.string.sheet_stt_error)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pendingStartRecording && micGranted) {
+            pendingStartRecording = false
+            startVoiceCapture()
+        }
+
+        val infinite = rememberInfiniteTransition(label = "micPulse")
+        val pulseScale by infinite.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 650),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "micScale",
+        )
+
         val status = stringResource(
             when {
-                comingSoon -> R.string.sheet_coming_soon
+                isRecording -> R.string.sheet_speak_prompt
+                isTranscribing -> R.string.sheet_transcribing
+                ShowhowService.isSessionActive -> R.string.sheet_active_heading
                 micGranted -> R.string.sheet_status_ready
                 else -> R.string.sheet_status_need_permission
             },
@@ -191,7 +306,10 @@ class ListenSheetActivity : ComponentActivity() {
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = ::finish,
+                onClick = {
+                    recorder.requestStop()
+                    finish()
+                },
             ),
             contentAlignment = Alignment.BottomCenter,
         ) {
@@ -212,14 +330,59 @@ class ListenSheetActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(status, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+
+                    // Mid-session controls (Spec 04 Section 4): Say it again, Stop, and Mic
+                    if (ShowhowService.isSessionActive) {
+                        Button(
+                            onClick = {
+                                ShowhowService.repeatLastHint()
+                                finish()
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Black,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(
+                                stringResource(R.string.sheet_say_again_button),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                ShowhowService.stopSession()
+                                finish()
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFFD600),
+                                contentColor = Color.Black,
+                            ),
+                        ) {
+                            Text(
+                                stringResource(R.string.sheet_stop_button),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
                     Box(
-                        Modifier.size(96.dp).clip(CircleShape)
-                            .background(Color(0xFFFFD600))
+                        Modifier
+                            .size(96.dp)
+                            .scale(if (isRecording) pulseScale else 1f)
+                            .clip(CircleShape)
+                            .background(if (isRecording) Color(0xFFFF5252) else Color(0xFFFFD600))
                             .border(3.dp, Color.Black, CircleShape)
                             .semantics { contentDescription = micDescription }
                             .clickable(role = Role.Button) {
                                 if (micGranted) {
-                                    comingSoon = true // NEEDS CLARIFICATION: no speech recognition until Spec 04
+                                    autoRearmCount = 0
+                                    startVoiceCapture()
                                 } else if (micPermanentlyDenied) {
                                     openAppSettings()
                                 } else {
@@ -227,10 +390,28 @@ class ListenSheetActivity : ComponentActivity() {
                                 }
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Text("🎤", fontSize = 44.sp) }
+                    ) { Text(if (isRecording) "⏹" else "🎤", fontSize = 42.sp) }
+
                     if (!micGranted && micPermanentlyDenied) {
                         Button(onClick = ::openAppSettings) {
                             Text(stringResource(R.string.open_app_settings))
+                        }
+                    }
+
+                    heardText?.let { said ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFE8F5E9),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sheet_you_said, said),
+                                modifier = Modifier.padding(14.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1B5E20),
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
 
@@ -244,14 +425,14 @@ class ListenSheetActivity : ComponentActivity() {
                             onValueChange = { queryText = it },
                             placeholder = { Text(stringResource(R.string.sheet_type_placeholder)) },
                             singleLine = true,
-                            enabled = !isRouting,
+                            enabled = !isRouting && !isRecording && !isTranscribing,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { submitQuery() }),
+                            keyboardActions = KeyboardActions(onSend = { routeText(queryText, fromVoice = false) }),
                             modifier = Modifier.weight(1f),
                         )
                         Button(
-                            onClick = ::submitQuery,
-                            enabled = !isRouting && queryText.isNotBlank(),
+                            onClick = { routeText(queryText, fromVoice = false) },
+                            enabled = !isRouting && !isRecording && !isTranscribing && queryText.isNotBlank(),
                             modifier = Modifier.heightIn(min = 52.dp),
                         ) {
                             Text(stringResource(R.string.sheet_send))
@@ -274,7 +455,7 @@ class ListenSheetActivity : ComponentActivity() {
                         }
                     }
 
-                    if (flows.isNotEmpty()) {
+                    if (!ShowhowService.isSessionActive && flows.isNotEmpty()) {
                         Text(
                             stringResource(R.string.sheet_flows_heading),
                             style = MaterialTheme.typography.titleMedium,
@@ -299,27 +480,6 @@ class ListenSheetActivity : ComponentActivity() {
                             ) {
                                 Text(flow.title.en, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
-                        }
-                    }
-
-                    if (ShowhowService.isSessionActive) {
-                        Button(
-                            onClick = {
-                                ShowhowService.stopSession()
-                                finish()
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFFFD600),
-                                contentColor = Color.Black,
-                            ),
-                        ) {
-                            Text(
-                                stringResource(R.string.overlay_stop_en),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
                         }
                     }
 

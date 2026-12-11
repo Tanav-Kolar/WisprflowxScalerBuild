@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -15,25 +16,63 @@ import android.provider.Settings
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+
+enum class CallBarState {
+    HIDDEN,
+    LISTENING,
+    SPEAKING,
+    THINKING,
+    MUTED,
+    PRIVATE_PAUSED,
+}
 
 /**
- * Single full-screen, non-touchable accessibility overlay drawn with TYPE_ACCESSIBILITY_OVERLAY.
- * Every tap passes directly through to the app underneath. Draws the pulsing yellow/black ring
- * and bilingual hint card, subtracting getLocationOnScreen so coordinates stay pixel-exact
- * across OEM notches and status bars.
+ * Accessibility overlay manager drawn strictly via TYPE_ACCESSIBILITY_OVERLAY:
+ * 1) Full-screen non-touchable guide canvas (pulsing yellow/black ring + bilingual hint card).
+ * 2) Compact touchable live-call control pill (status, mute, repeat, stop) while a session runs.
  */
 class Overlay(
     private val context: Context,
+    private val onStopClicked: (() -> Unit)? = null,
+    private val onRepeatClicked: (() -> Unit)? = null,
+    private val onMuteToggled: (() -> Unit)? = null,
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var guideView: GuideView? = null
+    private var callBarView: LinearLayout? = null
+    private var callStatusText: TextView? = null
+    private var muteButton: TextView? = null
+    private var currentCallState: CallBarState = CallBarState.HIDDEN
 
     private val hideAfterDone = Runnable { hideAll() }
+
+    fun setCallBarState(state: CallBarState, showMuteButton: Boolean) {
+        currentCallState = state
+        if (state == CallBarState.HIDDEN) {
+            removeCallBar()
+            return
+        }
+        ensureCallBar()
+        val label = when (state) {
+            CallBarState.LISTENING -> "🟢 ${context.getString(R.string.call_status_listening)}"
+            CallBarState.SPEAKING -> "🔊 ${context.getString(R.string.call_status_speaking)}"
+            CallBarState.THINKING -> "⏳ ${context.getString(R.string.call_status_thinking)}"
+            CallBarState.MUTED -> "🔇 ${context.getString(R.string.call_status_muted)}"
+            CallBarState.PRIVATE_PAUSED -> "🔒 ${context.getString(R.string.call_status_private)}"
+            CallBarState.HIDDEN -> ""
+        }
+        callStatusText?.text = label
+        muteButton?.visibility = if (showMuteButton) View.VISIBLE else View.GONE
+        muteButton?.text = if (state == CallBarState.MUTED) "🔇" else "🎤"
+    }
 
     fun showRingAndHint(bounds: Rect4, hint: Hint) {
         mainHandler.removeCallbacks(hideAfterDone)
@@ -71,6 +110,97 @@ class Overlay(
     fun hideAll() {
         mainHandler.removeCallbacks(hideAfterDone)
         removeGuideWindow()
+        removeCallBar()
+    }
+
+    private fun ensureCallBar() {
+        if (callBarView != null) return
+        val density = context.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val pill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EB111111"))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(2), Color.parseColor("#FFD600"))
+            }
+        }
+
+        val status = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, dp(8), 0)
+        }
+        callStatusText = status
+        pill.addView(status)
+
+        fun actionChip(text: String, bgHex: String, fgColor: Int, onClick: () -> Unit): TextView {
+            return TextView(context).apply {
+                this.text = text
+                setTextColor(fgColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                minWidth = dp(40)
+                minHeight = dp(36)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(bgHex))
+                    cornerRadius = dp(18).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = dp(6)
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val mute = actionChip("🎤", "#2E2E2E", Color.WHITE) { onMuteToggled?.invoke() }
+        muteButton = mute
+        pill.addView(mute)
+
+        val repeat = actionChip("🔁", "#2E2E2E", Color.WHITE) { onRepeatClicked?.invoke() }
+        pill.addView(repeat)
+
+        val stop = actionChip(
+            "✕ ${context.getString(R.string.overlay_stop_hi)}",
+            "#FFD600",
+            Color.BLACK,
+        ) { onStopClicked?.invoke() }
+        pill.addView(stop)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(36)
+        }
+        wm.addView(pill, params)
+        callBarView = pill
+    }
+
+    private fun removeCallBar() {
+        val view = callBarView ?: return
+        try {
+            wm.removeViewImmediate(view)
+        } catch (_: IllegalArgumentException) {
+        }
+        callBarView = null
+        callStatusText = null
+        muteButton = null
+        currentCallState = CallBarState.HIDDEN
     }
 
     private fun ensureGuideWindow() {
