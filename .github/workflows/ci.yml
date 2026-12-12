@@ -17,9 +17,12 @@ jobs:
         run: "! grep -rn -E 'performAction|dispatchGesture|SYSTEM_ALERT_WINDOW' android/app/src/main"
       - name: Egress choke point (network APIs only allowed inside app/showhow/net/)
         run: "! grep -rn -E 'HttpURLConnection|java\\.net\\.URL\\(|\\bSocket\\b|openConnection' android/app/src/main --exclude-dir=net"
-      - name: Privacy (private fixtures, canaries, raw audits, and private report are never tracked)
+      - name: Privacy (private fixtures, canaries, raw audits, private report, and private text in results are never tracked)
         run: |
           test -z "$(git ls-files 'evals/fixtures/private/**' '*canaries.txt' '*sanitizer-report.private.html' '*.audit.json')"
+          if [ -n "$(git ls-files 'evals/results/**')" ]; then
+            ! grep -rn -E '"(elements|rawText|rawDesc|masked_text)"' $(git ls-files 'evals/results/**')
+          fi
       - name: Build debug APK and run unit tests
         working-directory: android
         run: ./gradlew assembleDebug testDebugUnitTest
@@ -35,6 +38,7 @@ jobs:
         run: |
           pip install -e '.[test]'
           pytest
+          python -m showhow_evals run --baselines --fixtures public --suite all --out-dir /tmp/showhow-ci-eval
 
   server:
     runs-on: ubuntu-latest

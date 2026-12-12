@@ -89,7 +89,7 @@ This document records every major/pivotal decision made across security, privacy
 - **Jury Talking Point:** "Our evaluation harness separates raw phone captures from committed benchmarks — unsanitized fixtures live in a gitignored private directory so real user data never enters git history."
 - **Implementation Anchor:** `.gitignore`, `evals/README.md`.
 
-## DEC-011 — Native Accessibility Button Only (Remove Custom Floating Bubble & Zero On-Device Storage)
+## DEC-011 — Native Accessibility Button Only (Remove Custom Floating Bubble & Zero On-Device Storage) *(Zero-storage clause superseded by DEC-044)*
 - **Date:** 2026-12-09
 - **Category:** Accessibility / User Flow / Data Storage
 - **Decision:** Remove the custom 72dp yellow floating `Bubble` overlay (and `Prefs.kt`), keeping only two entry points: (1) Android's native Accessibility button/shortcut branded with our custom high-contrast yellow/black microphone adaptive icon (`@mipmap/ic_launcher`), and (2) Volume Down pressed 3× within 1.2s (non-consuming). Instruct users during setup to enable both `Use Showhow` and `Showhow shortcut` (and optionally set Android's Accessibility button size to Large).
@@ -313,7 +313,7 @@ This document records every major/pivotal decision made across security, privacy
 - **Jury Talking Point:** "Your voice never touches disk on the phone or on our server—audio lives only in RAM for the few seconds of transcription and is wiped immediately afterward."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/voice/PcmWav.kt`, `android/app/src/main/java/app/showhow/voice/Recorder.kt`, `server/app/voice.py`, `server/tests/test_server.py` (`test_stt_valid_and_no_audio_or_transcript_logged`).
 
-## DEC-039 — On-Device Android TTS as Default Spoken Guidance
+## DEC-039 — On-Device Android TTS as Default Spoken Guidance *(Superseded by DEC-046)*
 - **Date:** 2026-12-11
 - **Category:** Architecture / Accessibility
 - **Decision:** Use on-device `AndroidTts` (`USAGE_ASSISTANCE_ACCESSIBILITY` stream, Hindi at `0.85x` speech rate, falling back to English with a one-line Hindi voice-pack install note) as the default `Speaker`, guarded by `SpeakDeduper` so hints speak only when the step or effective message changes. Defer optional `ServerTts` (Part B) until on-device Hindi quality is evaluated on the Pixel 9a.
@@ -336,3 +336,43 @@ This document records every major/pivotal decision made across security, privacy
 - **Why:** "What Showhow sends" gives users full transparency into every network call without turning the audit log itself into a voice or transcript retention store.
 - **Jury Talking Point:** "In 'What Showhow sends', voice uploads show up honestly as 'audio, 2.4 s' with provider and latency—never storing your audio or what you said."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/net/Egress.kt` (`Egress.stt`).
+
+## DEC-042 — Eval Harness Tests Live Server HTTP Contract with Gold-History Replay
+- **Date:** 2026-12-11
+- **Category:** Architecture
+- **Decision:** Run all provider evals (`python -m showhow_evals run`) over HTTP against the live `/v1/intent` and `/v1/step` endpoints using Python stdlib `urllib.request` (zero new dependencies) and Android-identical `FlowSummary` / `StepHistoryEntry` payloads, advancing step history with the gold step (teacher-forcing) while also reporting strict end-to-end task success, held-out app splits (`Play Store`, `YouTube`, `DigiLocker`), and two no-server baselines (`random` over 20 seeds, `keyword`). Keep fake-provider verification strictly in `evals/tests/` rather than adding test hooks to `server/providers.toml`.
+- **Why:** Evaluating through the exact server HTTP boundary tests prompts, JSON schema validation, and 1-shot repair retries identically to the phone; teacher-forcing isolates per-step quality from cascading failures while strict task success keeps end-to-end reporting honest.
+- **Jury Talking Point:** "Our eval harness hits the exact same server endpoints and JSON contracts the phone uses, compares every model against two dumb baselines on held-out apps we never tuned on, and pairs quality metrics directly with our Spec 02 sanitizer proof."
+- **Implementation Anchor:** `evals/showhow_evals/runner.py`, `evals/showhow_evals/metrics.py`, `evals/showhow_evals/baselines.py`, `evals/tools/annotate.py`, `evals/tests/test_eval_harness.py`.
+
+## DEC-043 — Privacy-Stripped Eval Results & CI Guardrail
+- **Date:** 2026-12-11
+- **Category:** Privacy & Masking / Security
+- **Decision:** Strip all screen payloads, element labels, and raw/masked utterances from `evals/results/**/results.json` unconditionally (storing only case IDs, predicted `n`/actions, scores, confidence, latency, and token counts), and extend CI's privacy check to fail if any committed file under `evals/results/` contains raw payload keys (`elements`, `rawText`, `rawDesc`, `masked_text`).
+- **Why:** Running evals against `--fixtures private` (real phone captures) must produce publishable score tables without any risk of private screen text leaking into committed results.
+- **Jury Talking Point:** "Even when we benchmark on private real-phone recordings, our eval results store only case IDs and numeric scores—never screen text or labels—and CI blocks any accidental leak."
+- **Implementation Anchor:** `evals/showhow_evals/runner.py`, `evals/tests/test_eval_harness.py` (`test_private_fixture_content_never_written_to_results`), `.github/workflows/ci.yml`.
+
+## DEC-044 — Persist Minimal App Preferences Locally (Zero User/Screen/Voice Data on Disk)
+- **Date:** 2026-12-11
+- **Category:** Data Storage / Privacy & Masking / User Flow
+- **Decision:** Persist non-sensitive app preferences (`languageCode`, `onboardingCompleted`, `speakHints`, `liveCallMode`) locally in `SharedPreferences` (with `allowBackup="false"` retained), superseding the strict "zero bytes on disk" clause of DEC-011. Keep strict zero-persistence for all user data, screen trees, audio buffers, and transcripts. Still compute live permission readiness (`ShowhowService.isConnected && micGranted`) on launch so revoked permissions or OEM-killed services self-heal straight into the Permissions screen.
+- **Why:** Recomputing or forgetting language and toggle preferences across restarts (especially on Android API 26–32 without `LocaleManager`) adds unnecessary friction and code complexity without meaningfully improving user privacy. Separating non-sensitive UI preferences from zero-retention user/screen/voice data is cleaner and works uniformly across all Android versions.
+- **Jury Talking Point:** "Showhow stores only your app preferences locally—like your chosen language—while keeping a strict zero-persistence guarantee for everything sensitive: zero screen trees, zero audio, and zero transcripts ever touch disk."
+- **Implementation Anchor:** `AGENTS.md`, `docs/spec-06-onboarding.md`, `android/app/src/main/java/app/showhow/Prefs.kt` (planned).
+
+## DEC-045 — Warm Ivory, Deep Indigo & Teal Accessible Palette (App-Wide + Overlay)
+- **Date:** 2026-12-11
+- **Category:** Accessibility / User Flow
+- **Decision:** Replace the yellow-and-black color scheme across all app screens (`SetupActivity`, `MainActivity`, `ListenSheetActivity`, `SendsActivity`) and the accessibility overlay (`Overlay.kt`) with a Warm Ivory (`#FAF9F6`), Deep Indigo (`#3730A3` / `#1E293B`), and Teal (`#0D9488` / `#14B8A6`) palette maintaining WCAG AAA contrast (≥ 7:1). The overlay highlight ring uses Teal with a white + dark double outline so it stands out over both light and dark third-party apps.
+- **Why:** Full-screen yellow-on-black feels harsh and alarmist (like hazard signage) during onboarding and live demos. Warm Ivory + Deep Indigo + Teal preserves high-contrast readability for older eyes while looking calm, modern, and trustworthy on camera.
+- **Jury Talking Point:** "We designed the entire experience—from onboarding to the live highlight ring—around a calm, WCAG AAA high-contrast Ivory, Indigo, and Teal palette that's effortless for older eyes without feeling like a warning sign."
+- **Implementation Anchor:** `docs/spec-06-onboarding.md`, `android/app/src/main/java/app/showhow/Overlay.kt`, `SetupActivity.kt` (planned).
+
+## DEC-046 — 11-Language Sarvam Multi-Lingual Stack (STT, Planner LLM & Bulbul TTS with On-Device Fallback)
+- **Date:** 2026-12-11
+- **Category:** Architecture / Accessibility / User Flow
+- **Decision:** Expand Showhow from Hindi/English to all 11 Sarvam-supported Indian languages (`en-IN`, `hi-IN`, `ta-IN`, `te-IN`, `kn-IN`, `ml-IN`, `bn-IN`, `mr-IN`, `gu-IN`, `pa-IN`, `od-IN`). Pass the user's chosen language across STT (`saaras:v4`), planner/intent LLM (`sarvam-105b-conversations`), localized UI strings, and spoken guidance via Sarvam Bulbul TTS (`POST /v1/tts`), with automatic fallback to on-device `AndroidTts` when offline or on error/timeout (superseding DEC-039's on-device-only default). Show single-language hint cards in the user's chosen language.
+- **Why:** India's older smartphone users span many regional languages where on-device Android TTS quality varies widely or requires manual voice-pack downloads. Since Showhow's server already runs Sarvam for STT and LLM, adding Sarvam Bulbul TTS unlocks natural Indian voices across all 11 languages out of the box while retaining offline resilience via Android TTS.
+- **Jury Talking Point:** "Powered end-to-end by Sarvam—speech recognition, guidance planning, and natural Bulbul voice synthesis—Showhow speaks and guides elders in 11 Indian languages out of the box, with automatic on-device voice fallback if the network drops."
+- **Implementation Anchor:** `docs/spec-06-onboarding.md`, `server/app/voice.py`, `server/app/planner.py`, `android/app/src/main/java/app/showhow/voice/Speaker.kt`.

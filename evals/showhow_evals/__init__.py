@@ -1,1 +1,1 @@
-"""Showhow eval harness. The harness itself arrives in a later spec."""
+"""Showhow eval harness (Spec 05): intent and step evals across backends."""

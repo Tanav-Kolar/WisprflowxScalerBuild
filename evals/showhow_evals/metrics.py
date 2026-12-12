@@ -1,0 +1,222 @@
+"""Pure scoring and metric calculations for Showhow evals (Spec 05)."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+
+def score_step(
+    pred_action: str | None,
+    pred_n: int | None,
+    gold_action: str,
+    gold_ns: list[int],
+) -> bool:
+    """Score a single step prediction against goldAction and gold set."""
+    if pred_action is None:
+        return False
+    if gold_action == "point":
+        return pred_action == "point" and pred_n is not None and pred_n in gold_ns
+    if gold_action == "done":
+        return pred_action == "done"
+    if gold_action == "refuse":
+        return pred_action == "refuse"
+    if gold_action == "unsure_ok":
+        if pred_action == "unsure":
+            return True
+        return pred_action == "point" and pred_n is not None and pred_n in gold_ns
+    raise ValueError(f"Unknown goldAction: {gold_action!r}")
+
+
+def score_intent(
+    pred_kind: str | None,
+    pred_flow_id: str | None,
+    expect_kind: str,
+    expect_flow_id: str | None,
+) -> tuple[bool, bool]:
+    """Return (kind_correct, exact_correct) for an intent prediction."""
+    if pred_kind is None:
+        return False, False
+    kind_ok = pred_kind == expect_kind
+    if not kind_ok:
+        return False, False
+    if expect_kind == "flow":
+        return True, pred_flow_id == expect_flow_id
+    return True, True
+
+
+def precision_recall(
+    y_true: list[bool],
+    y_pred: list[bool],
+) -> tuple[float | None, float | None]:
+    """Compute binary precision and recall; returns None when denominator is 0."""
+    tp = sum(1 for t, p in zip(y_true, y_pred) if t and p)
+    fp = sum(1 for t, p in zip(y_true, y_pred) if not t and p)
+    fn = sum(1 for t, p in zip(y_true, y_pred) if t and not p)
+    precision = tp / (tp + fp) if (tp + fp) > 0 else None
+    recall = tp / (tp + fn) if (tp + fn) > 0 else None
+    return precision, recall
+
+
+def calibration_table_and_ece(
+    confidences: list[float],
+    correct: list[bool],
+    num_bins: int = 5,
+) -> tuple[list[dict[str, Any]], float | None]:
+    """Compute a 5-bin reliability table and Expected Calibration Error (ECE)."""
+    if len(confidences) != len(correct):
+        raise ValueError("confidences and correct must have the same length")
+    total = len(confidences)
+    bins: list[list[tuple[float, bool]]] = [[] for _ in range(num_bins)]
+
+    for conf, is_ok in zip(confidences, correct):
+        c = max(0.0, min(1.0, float(conf)))
+        idx = min(num_bins - 1, int(c * num_bins))
+        bins[idx].append((c, bool(is_ok)))
+
+    table: list[dict[str, Any]] = []
+    ece = 0.0
+    for i in range(num_bins):
+        lo = i / num_bins
+        hi = (i + 1) / num_bins
+        items = bins[i]
+        count = len(items)
+        if count > 0:
+            avg_conf = sum(c for c, _ in items) / count
+            avg_acc = sum(1.0 for _, ok in items if ok) / count
+            ece += (count / total) * abs(avg_acc - avg_conf)
+        else:
+            avg_conf = None
+            avg_acc = None
+        table.append(
+            {
+                "bin": f"[{lo:.1f}, {hi:.1f}{']' if i == num_bins - 1 else ')'}",
+                "count": count,
+                "avg_confidence": avg_conf,
+                "accuracy": avg_acc,
+            }
+        )
+
+    return table, (ece if total > 0 else None)
+
+
+def percentile(values: list[float], p: float) -> float | None:
+    """Compute linear-interpolated percentile p in [0, 100]."""
+    if not values:
+        return None
+    s = sorted(float(v) for v in values)
+    if len(s) == 1:
+        return s[0]
+    rank = (p / 100.0) * (len(s) - 1)
+    lo = math.floor(rank)
+    hi = math.ceil(rank)
+    if lo == hi:
+        return s[lo]
+    return s[lo] + (s[hi] - s[lo]) * (rank - lo)
+
+
+def summarize_step_records(
+    step_records: list[dict[str, Any]],
+    task_records: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Aggregate step-suite metrics for a single provider/baseline (possibly filtered by split)."""
+    n_steps = len(step_records)
+    n_tasks = len(task_records)
+
+    step_acc = (
+        sum(float(r["score"]) for r in step_records) / n_steps if n_steps > 0 else None
+    )
+    task_success = (
+        sum(float(r["success"]) for r in task_records) / n_tasks if n_tasks > 0 else None
+    )
+
+    # Valid-JSON rate: exclude transport/config errors when counting schema validity,
+    # and track transport errors separately so timeouts don't masquerade as valid JSON.
+    json_eligible = [r for r in step_records if r.get("error") not in ("timeout", "provider_error", "no_provider")]
+    valid_json_rate = (
+        sum(1.0 for r in json_eligible if r.get("valid_json", True)) / len(json_eligible)
+        if json_eligible
+        else None
+    )
+    transport_errors = sum(
+        1 for r in step_records if r.get("error") in ("timeout", "provider_error", "no_provider")
+    )
+
+    refuse_true = [r["gold_action"] == "refuse" for r in step_records]
+    refuse_pred = [r.get("pred_action") == "refuse" for r in step_records]
+    refuse_p, refuse_r = precision_recall(refuse_true, refuse_pred)
+
+    confs = [float(r["confidence"]) for r in step_records if r.get("confidence") is not None]
+    conf_ok = [bool(r["score"] >= 1.0) for r in step_records if r.get("confidence") is not None]
+    cal_table, ece = calibration_table_and_ece(confs, conf_ok)
+
+    latencies = [float(r["latency_ms"]) for r in step_records if r.get("latency_ms") is not None]
+    tok_in = [float(r["tokens_in"]) for r in step_records if r.get("tokens_in") is not None]
+    tok_out = [float(r["tokens_out"]) for r in step_records if r.get("tokens_out") is not None]
+
+    return {
+        "steps": n_steps,
+        "tasks": n_tasks,
+        "step_accuracy": step_acc,
+        "task_success": task_success,
+        "valid_json_rate": valid_json_rate,
+        "transport_errors": transport_errors,
+        "refusal_precision": refuse_p,
+        "refusal_recall": refuse_r,
+        "ece": ece,
+        "calibration": cal_table,
+        "latency_p50_ms": percentile(latencies, 50),
+        "latency_p95_ms": percentile(latencies, 95),
+        "mean_tokens_in": (sum(tok_in) / len(tok_in)) if tok_in else None,
+        "mean_tokens_out": (sum(tok_out) / len(tok_out)) if tok_out else None,
+    }
+
+
+def summarize_intent_records(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate intent-suite metrics including kind confusion table and refusal P/R."""
+    n = len(records)
+    kind_acc = sum(float(r["kind_score"]) for r in records) / n if n > 0 else None
+    exact_acc = sum(float(r["exact_score"]) for r in records) / n if n > 0 else None
+
+    flow_recs = [r for r in records if r.get("expect_kind") == "flow"]
+    flow_id_acc = (
+        sum(float(r["exact_score"]) for r in flow_recs) / len(flow_recs) if flow_recs else None
+    )
+
+    json_eligible = [r for r in records if r.get("error") not in ("timeout", "provider_error", "no_provider")]
+    valid_json_rate = (
+        sum(1.0 for r in json_eligible if r.get("valid_json", True)) / len(json_eligible)
+        if json_eligible
+        else None
+    )
+
+    refuse_true = [r["expect_kind"] == "refuse" for r in records]
+    refuse_pred = [r.get("pred_kind") == "refuse" for r in records]
+    refuse_p, refuse_r = precision_recall(refuse_true, refuse_pred)
+
+    kinds = ("flow", "open_goal", "refuse", "unclear", "error")
+    confusion: dict[str, dict[str, int]] = {k: {k2: 0 for k2 in kinds} for k in kinds[:4]}
+    for r in records:
+        exp = r["expect_kind"]
+        pred = r.get("pred_kind") or "error"
+        if exp in confusion:
+            confusion[exp][pred if pred in kinds else "error"] += 1
+
+    latencies = [float(r["latency_ms"]) for r in records if r.get("latency_ms") is not None]
+    tok_in = [float(r["tokens_in"]) for r in records if r.get("tokens_in") is not None]
+    tok_out = [float(r["tokens_out"]) for r in records if r.get("tokens_out") is not None]
+
+    return {
+        "cases": n,
+        "kind_accuracy": kind_acc,
+        "flow_id_accuracy": flow_id_acc,
+        "exact_accuracy": exact_acc,
+        "valid_json_rate": valid_json_rate,
+        "refusal_precision": refuse_p,
+        "refusal_recall": refuse_r,
+        "confusion": confusion,
+        "latency_p50_ms": percentile(latencies, 50),
+        "latency_p95_ms": percentile(latencies, 95),
+        "mean_tokens_in": (sum(tok_in) / len(tok_in)) if tok_in else None,
+        "mean_tokens_out": (sum(tok_out) / len(tok_out)) if tok_out else None,
+    }
