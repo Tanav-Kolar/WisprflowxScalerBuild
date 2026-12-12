@@ -320,12 +320,43 @@ def _call_single_provider(
     )
 
 
+_LANG_DISPLAY_NAMES: dict[str, str] = {
+    "en-IN": "English",
+    "hi-IN": "Hindi",
+    "ta-IN": "Tamil",
+    "te-IN": "Telugu",
+    "kn-IN": "Kannada",
+    "ml-IN": "Malayalam",
+    "bn-IN": "Bengali",
+    "mr-IN": "Marathi",
+    "gu-IN": "Gujarati",
+    "pa-IN": "Punjabi",
+    "od-IN": "Odia",
+}
+
+
+def _step_system_prompt(base_prompt: str, lang: str | None) -> str:
+    code = (lang or "").strip()
+    if not code or code in ("hi", "hi-IN", "en", "en-IN"):
+        return base_prompt
+    name = _LANG_DISPLAY_NAMES.get(code)
+    if not name:
+        return base_prompt
+    return (
+        f"{base_prompt}\n\n"
+        f"IMPORTANT LANGUAGE OVERRIDE: The user's chosen language is {name} ({code}). "
+        f"Write `hint.hi` in natural, simple, everyday {name} (using native {name} script, max 80 chars) "
+        f"and keep `hint.en` in simple English."
+    )
+
+
 def run_intent(
     registry: RegistryConfig,
     contract: Contract,
     *,
     masked_text: str,
     flows: list[dict[str, Any]],
+    lang: str | None = None,
     provider_override: str | None = None,
     http_client_factory: Callable[[ProviderConfig], Any] | None = None,
 ) -> dict[str, Any]:
@@ -343,7 +374,9 @@ def run_intent(
         )
 
     valid_flow_ids = {str(f["id"]) for f in flows if isinstance(f, dict) and "id" in f}
-    user_payload = {"masked_text": masked_text, "flows": flows}
+    user_payload: dict[str, Any] = {"masked_text": masked_text, "flows": flows}
+    if lang:
+        user_payload["lang"] = lang
 
     last_env: dict[str, Any] | None = None
     for provider in candidates:
@@ -373,6 +406,7 @@ def run_step(
     history: list[dict[str, Any]],
     screen: dict[str, Any],
     device: str | None = None,
+    lang: str | None = None,
     provider_override: str | None = None,
     http_client_factory: Callable[[ProviderConfig], Any] | None = None,
 ) -> dict[str, Any]:
@@ -396,12 +430,16 @@ def run_step(
     user_payload: dict[str, Any] = {"goal": goal, "history": history[-8:], "screen": screen}
     if device:
         user_payload["device"] = device
+    if lang:
+        user_payload["lang"] = lang
+
+    system_prompt = _step_system_prompt(contract.step_prompt, lang)
 
     last_env: dict[str, Any] | None = None
     for provider in candidates:
         env = _call_single_provider(
             provider,
-            system_prompt=contract.step_prompt,
+            system_prompt=system_prompt,
             user_payload=user_payload,
             schema_name="showhow_step",
             schema=contract.step_schema,

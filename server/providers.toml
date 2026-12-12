@@ -55,3 +55,19 @@ mode = "codemix"
 language_code = "unknown"
 api_key_env = "SARVAM_API_KEY"
 timeout_s = 8.0
+
+# Text-to-speech providers (Spec 06 — Sarvam Bulbul across all 11 Indian languages).
+# Confirmed against Sarvam TTS docs: POST https://api.sarvam.ai/text-to-speech
+[tts]
+default = "sarvam"
+fallback = []
+
+[tts.sarvam]
+name = "sarvam"
+url = "https://api.sarvam.ai/text-to-speech"
+model = "bulbul:v3"
+speaker = "ritu"
+pace = 0.9
+sample_rate = 24000
+api_key_env = "SARVAM_API_KEY"
+timeout_s = 6.0

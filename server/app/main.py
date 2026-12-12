@@ -6,9 +6,16 @@ from typing import Any, Callable
 from fastapi import FastAPI, File, Form, UploadFile
 from pydantic import BaseModel, Field
 
-from .config import ProviderConfig, RegistryConfig, SttProviderConfig, load_registry, resolve_planner_dir
+from .config import (
+    ProviderConfig,
+    RegistryConfig,
+    SttProviderConfig,
+    TtsProviderConfig,
+    load_registry,
+    resolve_planner_dir,
+)
 from .planner import Contract, run_intent, run_step
-from .voice import MAX_STT_BYTES, run_stt
+from .voice import MAX_STT_BYTES, run_stt, run_tts
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -16,6 +23,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 class IntentBody(BaseModel):
     masked_text: str
     flows: list[dict[str, Any]] = Field(default_factory=list)
+    lang: str | None = None
     provider: str | None = None
 
 
@@ -24,6 +32,13 @@ class StepBody(BaseModel):
     history: list[dict[str, Any]] = Field(default_factory=list)
     screen: dict[str, Any]
     device: str | None = None
+    lang: str | None = None
+    provider: str | None = None
+
+
+class TtsBody(BaseModel):
+    text: str
+    lang: str = "hi-IN"
     provider: str | None = None
 
 
@@ -32,6 +47,7 @@ def create_app(
     contract: Contract | None = None,
     http_client_factory: Callable[[ProviderConfig], Any] | None = None,
     stt_client_factory: Callable[[SttProviderConfig], Any] | None = None,
+    tts_client_factory: Callable[[TtsProviderConfig], Any] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Showhow server")
 
@@ -70,6 +86,7 @@ def create_app(
             get_contract(),
             masked_text=body.masked_text,
             flows=body.flows,
+            lang=body.lang,
             provider_override=body.provider,
             http_client_factory=http_client_factory,
         )
@@ -83,6 +100,7 @@ def create_app(
             history=body.history,
             screen=body.screen,
             device=body.device,
+            lang=body.lang,
             provider_override=body.provider,
             http_client_factory=http_client_factory,
         )
@@ -101,6 +119,16 @@ def create_app(
             lang_hint=lang_hint,
             provider_override=provider,
             http_client_factory=stt_client_factory,
+        )
+
+    @app.post("/v1/tts")
+    def post_tts(body: TtsBody) -> dict[str, Any]:
+        return run_tts(
+            get_registry(),
+            text=body.text,
+            target_language_code=body.lang,
+            provider_override=body.provider,
+            http_client_factory=tts_client_factory,
         )
 
     return app

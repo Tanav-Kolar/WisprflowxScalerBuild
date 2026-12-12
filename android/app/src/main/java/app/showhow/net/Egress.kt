@@ -40,6 +40,7 @@ data class FlowSummary(
 data class IntentRequest(
     @SerialName("masked_text") val maskedText: String,
     val flows: List<FlowSummary>,
+    val lang: String? = null,
 )
 
 @Serializable
@@ -54,6 +55,7 @@ data class StepRequest(
     val history: List<StepHistoryEntry>,
     val screen: SanitizedScreen,
     val device: String? = null,
+    val lang: String? = null,
 )
 
 /** Strictly typed STT payload. Holds WAV bytes in memory only; never logged or persisted. */
@@ -91,6 +93,7 @@ data class ServerEnvelope(
 private data class IntentWireBody(
     @SerialName("masked_text") val maskedText: String,
     val flows: List<FlowSummary>,
+    val lang: String? = null,
     val provider: String? = null,
 )
 
@@ -100,6 +103,14 @@ private data class StepWireBody(
     val history: List<StepHistoryEntry>,
     val screen: SanitizedScreen,
     val device: String? = null,
+    val lang: String? = null,
+    val provider: String? = null,
+)
+
+@Serializable
+private data class TtsWireBody(
+    val text: String,
+    val lang: String,
     val provider: String? = null,
 )
 
@@ -150,7 +161,7 @@ object Egress {
     ): ServerEnvelope {
         val bodyJson = json.encodeToString(
             IntentWireBody.serializer(),
-            IntentWireBody(maskedText = req.maskedText, flows = req.flows, provider = provider),
+            IntentWireBody(maskedText = req.maskedText, flows = req.flows, lang = req.lang, provider = provider),
         )
         val env = postJson(
             path = "/v1/intent",
@@ -183,6 +194,7 @@ object Egress {
                 history = req.history,
                 screen = req.screen,
                 device = req.device,
+                lang = req.lang,
                 provider = provider,
             ),
         )
@@ -231,6 +243,38 @@ object Egress {
             packageName = "app.showhow",
             destination = Destination.SERVER,
             payloadJson = durationLabel,
+            responseSummary = summary,
+            error = env.error,
+        )
+        return env
+    }
+
+    /**
+     * Requests spoken guidance audio from POST /v1/tts (Sarvam Bulbul).
+     * Privacy: SendLog records ONLY "tts, N chars", lang, provider, and latency — never hint text or audio.
+     */
+    fun tts(
+        text: String,
+        lang: String,
+        provider: String? = null,
+        timeoutMs: Int = 5_000,
+    ): ServerEnvelope {
+        val bodyJson = json.encodeToString(
+            TtsWireBody.serializer(),
+            TtsWireBody(text = text, lang = lang, provider = provider),
+        )
+        val env = postJson(
+            path = "/v1/tts",
+            bodyJson = bodyJson,
+            timeoutMs = timeoutMs,
+            requestedProvider = provider,
+        )
+        val summary = buildSummary(env, outcome = if (env.error == null) lang else null)
+        SendLog.recordEgress(
+            kind = "tts",
+            packageName = "app.showhow",
+            destination = Destination.SERVER,
+            payloadJson = "tts, ${text.length} chars ($lang)",
             responseSummary = summary,
             error = env.error,
         )

@@ -9,10 +9,18 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import ProviderConfig, RegistryConfig, SttProviderConfig, SttRegistryConfig, load_registry
+from app.config import (
+    ProviderConfig,
+    RegistryConfig,
+    SttProviderConfig,
+    SttRegistryConfig,
+    TtsProviderConfig,
+    TtsRegistryConfig,
+    load_registry,
+)
 from app.main import create_app
-from app.planner import Contract
-from app.voice import MAX_STT_BYTES
+from app.planner import Contract, _step_system_prompt
+from app.voice import MAX_STT_BYTES, MAX_TTS_CHARS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLANNER_DIR = REPO_ROOT / "planner"
@@ -374,3 +382,73 @@ def test_providers_toml_loads_stt_section() -> None:
     assert "sarvam" in reg.stt.providers
     assert reg.stt.providers["sarvam"].model == "saaras:v4"
     assert reg.stt.providers["sarvam"].mode == "codemix"
+    assert reg.tts is not None
+    assert reg.tts.default == "sarvam"
+    assert "sarvam" in reg.tts.providers
+    assert reg.tts.providers["sarvam"].model == "bulbul:v3"
+
+
+def _make_tts_client(fakes: dict[str, FakeSttProvider]) -> TestClient:
+    tts_providers = {
+        name: TtsProviderConfig(
+            name=name,
+            url=f"http://{name}.fake/text-to-speech",
+            model="bulbul:v3",
+            speaker="ritu",
+            pace=0.9,
+            sample_rate=24000,
+            api_key_env=None,
+            timeout_s=2.0,
+        )
+        for name in fakes
+    }
+    registry = RegistryConfig(
+        default="",
+        fallback=[],
+        providers={},
+        tts=TtsRegistryConfig(default=next(iter(fakes)), fallback=[], providers=tts_providers),
+    )
+    app = create_app(
+        registry=registry,
+        contract=Contract.load(PLANNER_DIR),
+        tts_client_factory=lambda cfg: fakes[cfg.name].make_client(cfg.timeout_s),
+    )
+    return TestClient(app)
+
+
+def test_tts_valid_and_no_text_or_audio_logged(caplog: pytest.LogCaptureFixture) -> None:
+    canary_text = "CANARY_TTS_HINT_TAMIL_9921"
+    canary_b64 = "UklGRiQAAABXQVZFQ0FOQVJZX0FVRElPXzU1MTI="
+    fake = FakeSttProvider([{"status": 200, "body": {"audios": [canary_b64]}}])
+    client = _make_tts_client({"sarvam": fake})
+    with caplog.at_level(logging.DEBUG, logger="showhow.server"):
+        resp = client.post("/v1/tts", json={"text": canary_text, "lang": "ta-IN"})
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["provider"] == "sarvam"
+    assert env["model"] == "bulbul:v3"
+    assert env["result"] == {"audio_base64": canary_b64, "lang": "ta-IN"}
+
+    all_logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert canary_text not in all_logs
+    assert canary_b64 not in all_logs
+    assert f"chars={len(canary_text)}" in all_logs
+    assert "valid=true" in all_logs
+
+
+def test_tts_rejects_oversized_and_empty() -> None:
+    fake = FakeSttProvider([])
+    client = _make_tts_client({"sarvam": fake})
+    assert client.post("/v1/tts", json={"text": "   ", "lang": "hi-IN"}).json()["error"] == "invalid"
+    assert client.post("/v1/tts", json={"text": "a" * (MAX_TTS_CHARS + 5), "lang": "hi-IN"}).json()["error"] == "too_large"
+    assert len(fake.calls) == 0
+
+
+def test_step_system_prompt_injects_regional_language_override() -> None:
+    base = "BASE PROMPT"
+    assert _step_system_prompt(base, "hi-IN") == base
+    assert _step_system_prompt(base, "en-IN") == base
+    tamil_prompt = _step_system_prompt(base, "ta-IN")
+    assert "Tamil (ta-IN)" in tamil_prompt
+    assert "hint.hi" in tamil_prompt
