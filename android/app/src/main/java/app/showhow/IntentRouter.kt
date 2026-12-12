@@ -52,7 +52,13 @@ class IntentRouter(
                 triggers = TriggersSummary(hi = f.triggers.hi, en = f.triggers.en),
             )
         }
-        val out = resilient.intent(IntentRequest(maskedText = masked, flows = summaries))
+        val out = resilient.intent(
+            IntentRequest(
+                maskedText = masked,
+                flows = summaries,
+                lang = Prefs.currentLang.bcp47,
+            ),
+        )
         return when (out.kind) {
             "flow" -> {
                 val matched = flows.firstOrNull { it.id == out.flowId }

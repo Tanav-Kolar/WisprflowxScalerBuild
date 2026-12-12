@@ -1,11 +1,14 @@
 package app.showhow
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -92,12 +95,24 @@ class ListenSheetActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            super.attachBaseContext(Prefs.localizedContext(newBase))
+        } else {
+            super.attachBaseContext(newBase)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Prefs.init(this)
         ModelRegistry.init(this)
         micGranted = hasMicPermission()
         flows = FlowAssets.loadAll(this)
-        setContent { MaterialTheme { Sheet() } }
+        if (SetupActivity.isOnReadyScreen) {
+            Toast.makeText(this, getString(R.string.setup_try_it_toast), Toast.LENGTH_SHORT).show()
+        }
+        setContent { ShowhowTheme { Sheet() } }
     }
 
     override fun onResume() {
@@ -144,17 +159,13 @@ class ListenSheetActivity : ComponentActivity() {
         var voiceJob by remember { mutableStateOf<Job?>(null) }
         val scope = rememberCoroutineScope()
         val appName = stringResource(R.string.app_name)
-        val refusalHint = remember(appName) {
-            Hint(
-                hi = getString(R.string.refusal_hi, appName),
-                en = getString(R.string.refusal_en, appName),
-            )
+        val refusalMsg = stringResource(R.string.refusal_text, appName)
+        val refusalHint = remember(refusalMsg) {
+            Hint(hi = refusalMsg, en = refusalMsg)
         }
-        val unclearHint = remember {
-            Hint(
-                hi = getString(R.string.unclear_hi),
-                en = getString(R.string.unclear_en),
-            )
+        val unclearMsg = stringResource(R.string.unclear_text)
+        val unclearHint = remember(unclearMsg) {
+            Hint(hi = unclearMsg, en = unclearMsg)
         }
 
         DisposableEffect(Unit) {
@@ -182,7 +193,7 @@ class ListenSheetActivity : ComponentActivity() {
                 when (val result = router.route(raw)) {
                     is RouteResult.StartFlow -> {
                         feedbackIsError = false
-                        feedbackBanner = getString(R.string.sheet_understood, result.flow.title.hi, result.flow.title.en)
+                        feedbackBanner = getString(R.string.sheet_understood, result.flow.title.textFor(Prefs.currentLang))
                         delay(650L)
                         if (ShowhowService.startFlow(result.flow)) {
                             finish()
@@ -193,7 +204,7 @@ class ListenSheetActivity : ComponentActivity() {
                     }
                     is RouteResult.OpenGoal -> {
                         feedbackIsError = false
-                        feedbackBanner = getString(R.string.sheet_understood, result.goal, result.goal)
+                        feedbackBanner = getString(R.string.sheet_understood, result.goal)
                         delay(650L)
                         if (ShowhowService.startPlannerGoal(result.goal)) {
                             finish()
@@ -204,13 +215,13 @@ class ListenSheetActivity : ComponentActivity() {
                     }
                     is RouteResult.Refuse -> {
                         feedbackIsError = true
-                        feedbackBanner = "${result.hint.hi}\n${result.hint.en}"
+                        feedbackBanner = result.hint.textFor(Prefs.currentLang)
                         isRouting = false
                         ShowhowService.speakNow(result.hint)
                     }
                     is RouteResult.Unclear -> {
                         feedbackIsError = true
-                        feedbackBanner = "${result.hint.hi}\n${result.hint.en}"
+                        feedbackBanner = result.hint.textFor(Prefs.currentLang)
                         isRouting = false
                         val shouldRearm = fromVoice && autoRearmCount == 0
                         if (shouldRearm) {
@@ -256,7 +267,8 @@ class ListenSheetActivity : ComponentActivity() {
                     }
                     isTranscribing = true
                     val sttResult = try {
-                        VoiceRegistry.buildStt(this@ListenSheetActivity).transcribe(audio, langHint = "unknown")
+                        VoiceRegistry.buildStt(this@ListenSheetActivity)
+                            .transcribe(audio, langHint = Prefs.currentLang.bcp47)
                     } finally {
                         audio.clear()
                     }
@@ -320,6 +332,7 @@ class ListenSheetActivity : ComponentActivity() {
                     onClick = {},
                 ),
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = ShowhowColors.IvoryBg,
             ) {
                 Column(
                     Modifier
@@ -341,7 +354,7 @@ class ListenSheetActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.Black,
+                                containerColor = ShowhowColors.IndigoPrimary,
                                 contentColor = Color.White,
                             ),
                         ) {
@@ -359,8 +372,8 @@ class ListenSheetActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFFFD600),
-                                contentColor = Color.Black,
+                                containerColor = ShowhowColors.TealAccent,
+                                contentColor = Color.White,
                             ),
                         ) {
                             Text(
@@ -376,8 +389,8 @@ class ListenSheetActivity : ComponentActivity() {
                             .size(96.dp)
                             .scale(if (isRecording) pulseScale else 1f)
                             .clip(CircleShape)
-                            .background(if (isRecording) Color(0xFFFF5252) else Color(0xFFFFD600))
-                            .border(3.dp, Color.Black, CircleShape)
+                            .background(if (isRecording) ShowhowColors.CoralError else ShowhowColors.IndigoPrimary)
+                            .border(3.dp, ShowhowColors.TealBright, CircleShape)
                             .semantics { contentDescription = micDescription }
                             .clickable(role = Role.Button) {
                                 if (micGranted) {
@@ -402,14 +415,14 @@ class ListenSheetActivity : ComponentActivity() {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFE8F5E9),
+                            color = ShowhowColors.TealSoft,
                         ) {
                             Text(
                                 text = stringResource(R.string.sheet_you_said, said),
                                 modifier = Modifier.padding(14.dp),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1B5E20),
+                                color = ShowhowColors.TealDark,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -443,13 +456,13 @@ class ListenSheetActivity : ComponentActivity() {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = if (feedbackIsError) Color(0xFFFFEBEE) else Color(0xFFFFF8D6),
+                            color = if (feedbackIsError) ShowhowColors.CoralSoft else ShowhowColors.IndigoSoft,
                         ) {
                             Text(
                                 text = msg,
                                 modifier = Modifier.padding(12.dp),
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = if (feedbackIsError) MaterialTheme.colorScheme.error else Color.Black,
+                                color = if (feedbackIsError) ShowhowColors.CoralError else ShowhowColors.DeepSlate,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -474,11 +487,11 @@ class ListenSheetActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.Black,
+                                    containerColor = ShowhowColors.IndigoPrimary,
                                     contentColor = Color.White,
                                 ),
                             ) {
-                                Text(flow.title.en, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                Text(flow.title.textFor(Prefs.currentLang), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

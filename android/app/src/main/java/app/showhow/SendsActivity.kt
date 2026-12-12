@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -89,11 +90,20 @@ class SendsActivity : ComponentActivity() {
     private var initialEntryId by mutableStateOf<Long?>(null)
     private var noWindowNotice by mutableStateOf(false)
 
+    override fun attachBaseContext(newBase: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            super.attachBaseContext(Prefs.localizedContext(newBase))
+        } else {
+            super.attachBaseContext(newBase)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Prefs.init(this)
         initialEntryId = intent.getLongExtra(EXTRA_ENTRY_ID, -1L).takeIf { it > 0 }
         noWindowNotice = intent.getBooleanExtra(EXTRA_NO_WINDOW, false)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { SendsScreen() } } }
+        setContent { ShowhowTheme { Surface(Modifier.fillMaxSize(), color = ShowhowColors.IvoryBg) { SendsScreen() } } }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

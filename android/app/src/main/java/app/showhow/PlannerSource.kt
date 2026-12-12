@@ -104,6 +104,7 @@ class PlannerSource(
                             history = historySnapshot,
                             screen = ok.payload,
                             device = deviceInfo,
+                            lang = Prefs.currentLang.bcp47,
                         ),
                     )
                     lookingJob.cancel()

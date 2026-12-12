@@ -1,97 +1,115 @@
-# Spec 06 — Minimal onboarding: language, then permissions
+# Spec 06 — Minimal onboarding: language, permissions, preferences & Sarvam multi-lingual
 
-Seventh spec. Build it **after Spec 04**, so the permission list is final. It touches the main screen, a new setup activity, and the language used by hints and voice. Extend existing code; do not rewrite it. Build only what is described here.
+Seventh spec. Build it **after Spec 04**, so the permission list is final. It touches the main screen, a new setup activity, local preferences, the color palette (app + overlay), and multi-lingual hints & voice across all 11 Sarvam languages. Extend existing code; do not rewrite it. Build only what is described here.
 
 ## Goal
 
 A first-time user, or the family member setting up the phone, goes from install to ready in **under 60 seconds and about 8 taps**:
-1. Choose a language.
+1. Choose a language (any of the 11 Sarvam languages).
 2. Approve permissions on one screen.
 3. See "ready".
 
-It must look effortless on camera: the finals demo films this flow for the judges.
+It must look calm, trustworthy, and effortless on camera: the finals demo films this flow for the judges.
 
 ## Fixed contract — be exact, do not substitute
 
-### 1. When onboarding shows
-- **No "onboarding done" flag is stored.** Readiness is worked out from live state each time the app opens:
-  - **ready** = the service is connected (`ShowhowService.isConnected`, DEC-006) **and** the microphone permission is granted
-  - if not ready, launching the app opens `SetupActivity` instead of the main screen
-- **Side effect, wanted:** if an OEM battery manager kills the service later, opening the app leads straight back to the permission screen, with the missing item highlighted.
-- The main screen also gets a "Setup / सेटअप" button to re-run it at any time.
+### 1. Local Preferences & When Onboarding Shows
+- **Persist non-sensitive app preferences on disk (`Prefs.kt` / `SharedPreferences`, `allowBackup="false"`):**
+  - Store only non-sensitive app settings: `languageCode` (BCP-47, e.g. `hi-IN`, `en-IN`, `ta-IN`, etc.), `onboardingCompleted`, `speakHints`, `liveCallMode`.
+  - **Zero user/screen/voice data on disk remains non-negotiable:** never persist screen snapshots, UI text, audio, transcripts, or PII.
+- **Readiness & entry routing on app launch:**
+  - **ready** = `ShowhowService.isConnected` (DEC-006) **and** microphone permission granted (`RECORD_AUDIO`).
+  - If **not ready**:
+    - If `onboardingCompleted` is false (or no language saved yet), open `SetupActivity` at **Screen 1 (Language)**.
+    - If a language is already saved and only a permission is missing (e.g., an OEM battery manager killed the service later, or mic was revoked), open `SetupActivity` directly at **Screen 2 (Permissions)** with the missing item highlighted.
+  - If **ready**, open `MainActivity` directly.
+- `MainActivity` also has a **"Setup"** button (localized) to re-run onboarding or change language at any time.
 
-### 2. Screen 1: Language
-- Title: **"अपनी भाषा चुनिए / Choose your language"**.
-- Two large buttons (min height 96 dp, full width, high contrast): **हिंदी** and **English**. No other content, and nothing to scroll.
-- One tap selects the language and moves to screen 2. No separate confirm button.
-- **Persistence without app storage:**
-  - Android 13 and later: set the per-app language with the framework `LocaleManager`. The system keeps it, so the app still stores zero bytes (DEC-011).
-  - Below Android 13: keep it in memory only, and default to the device language on the next launch.
-  - Read the current language with `LocaleManager` on Android 13+, otherwise from the device language.
-  - **No AppCompat dependency.** `NEEDS CLARIFICATION` if this proves impossible on API 26–32; record it in the challenges log rather than adding storage.
-- **What the language changes** (one `Lang` value, read from the locale):
-  - **Hint card (Spec 01 overlay):** the chosen language's line is shown large. The other line is hidden. Today both are shown, so this is a change.
-  - **Spoken hints (Spec 04):** spoken in the chosen language.
-  - **Speech recognition (Spec 04):** language hint `hi` or `en`. Mixed speech must still work either way.
-  - **App screens:** add `values-hi/strings.xml` and `values/strings.xml` (English) for the setup screens, the main screen, the sheet and the Sends screen. Existing two-language strings in the sheet are split into the two files.
-  - **Flow titles in the sheet:** the chosen language only.
+### 2. Screen 1: Language (All 11 Sarvam Languages)
+- Title: **"अपनी भाषा चुनिए / Choose your language"** (always shown in a clean dual header until a language is chosen).
+- **2-column grid of large high-contrast tiles** (min height 64 dp, clear native script + small English subtitle for family helpers), covering all **11 Sarvam languages**:
+  1. **English** (`en-IN`)
+  2. **हिंदी** — Hindi (`hi-IN`)
+  3. **தமிழ்** — Tamil (`ta-IN`)
+  4. **తెలుగు** — Telugu (`te-IN`)
+  5. **ಕನ್ನಡ** — Kannada (`kn-IN`)
+  6. **മലയാളം** — Malayalam (`ml-IN`)
+  7. **বাংলা** — Bengali (`bn-IN`)
+  8. **मराठी** — Marathi (`mr-IN`)
+  9. **ગુજરાતી** — Gujarati (`gu-IN`)
+  10. **ਪੰਜਾਬੀ** — Punjabi (`pa-IN`)
+  11. **ଓଡ଼ିଆ** — Odia (`od-IN`)
+- One tap selects the language, persists `languageCode` in `Prefs` (and syncs `LocaleManager` on API 33+ for Android resource resolution), and moves directly to Screen 2. No separate confirm button.
+- **What the language changes** (one `AppLang` enum/value, read from `Prefs` with device-locale fallback):
+  - **Hint card (Spec 01 overlay):** shows **one large line** in the chosen language (no more dual-line clutter).
+  - **AI Planner & Intent hints (`/v1/step`, `/v1/intent`):** pass `lang` (`en-IN`, `hi-IN`, `ta-IN`, etc.) to the server so `sarvam-105b-conversations` generates guidance directly in the user's chosen language.
+  - **Spoken hints (TTS):** **Sarvam Bulbul TTS** via the server (`POST /v1/tts`) in the chosen language, with automatic fallback to **on-device Android TTS** (matching locale, or English if voice pack is absent) when offline or on error/timeout.
+  - **Speech recognition (STT):** pass the chosen BCP-47 `langHint` to Sarvam `saaras:v4` (codemix still handles English + native mixing seamlessly).
+  - **App screens (`SetupActivity`, `MainActivity`, `ListenSheetActivity`, `SendsActivity`):** localized `values-<lang>/strings.xml` resources for all 11 languages, splitting existing bilingual strings cleanly into per-locale files.
+  - **Flow titles in the sheet:** displayed in the chosen language (with English fallback if a static JSON flow doesn't yet include that locale).
 
 ### 3. Screen 2: Permissions (one screen, live)
-- Title: **"दो अनुमतियाँ, फिर तैयार / Two permissions, then you're ready"**.
-- **Two cards**, each with an icon, a one-line title, one plain line saying why, a status (✓ green "चालू / On", or "अभी बंद / Off"), and one large button:
-  1. **Screen guidance.** Title "स्क्रीन पर रास्ता दिखाने के लिए / To point the way on screen". Why line: "Showhow सिर्फ़ देखता है कि कहाँ दबाना है। वह खुद कभी नहीं दबाता। / Showhow only sees where to tap. It never taps for you." (The product name comes from the single source.)
-     - The button opens our service's page in Accessibility settings directly if the platform supports it (`ACTION_ACCESSIBILITY_DETAILS_SETTINGS` with our component, where available; `NEEDS CLARIFICATION`: confirm the API level). Otherwise it opens the general Accessibility settings.
-     - Under the button, one line: "दोनों बटन चालू कीजिए / Turn on both switches", because the service and the shortcut both need to be on (DEC-011).
-  2. **Microphone.** Title "आपकी बात सुनने के लिए / To hear what you say". Why line: "सिर्फ़ जब आप माइक दबाएँ। / Only when you press the mic." The button triggers the system permission dialog. If the permission is permanently denied, it opens App settings instead (DEC-008).
-- **This supersedes CHG-007's "ask on first mic tap".** The mic is now requested here, with its reason shown on screen. The ask-on-tap path stays as a fallback for anyone who skipped it. Record this as a DEC entry.
-- **Live status:** both cards re-check in `onResume`, and when service connection state changes. When both are on, the screen moves to screen 3 automatically after 600 ms. Nothing else to tap.
-- **Help shown only when it's needed:** if the user returns from Accessibility settings, the service is still off, and the device is on Android 13+, show one expandable card under the first card: **"बटन धूसर (grey) है? / Is the switch greyed out?"** When expanded, it shows three short numbered steps (App info → ⋮ → Allow restricted settings) and a button that opens our App info page. Never show it before that.
-- A small text link at the bottom: **"Showhow क्या भेजता है / What Showhow sends"** → the Spec 02 screen.
-- Back returns to the language screen.
+- Localized title: e.g. **"Two permissions, then you're ready"** (in the chosen language).
+- **Two cards**, each with an icon, a one-line title, one plain line saying why, a status pill (`✓ On` in teal/emerald, or `Off` in muted slate/amber), and one large button:
+  1. **Screen guidance.** Title: *"To point the way on screen"*. Why: *"Showhow only sees where to tap. It never taps for you."* (Product name from single source `app_name`.)
+     - Button opens our service's Accessibility page directly where supported (`Settings.ACTION_ACCESSIBILITY_SETTINGS` with `:settings:fragment_args_key` for our component, safely falling back to `Settings.ACTION_ACCESSIBILITY_SETTINGS`).
+     - Under the button, one line: *"Turn on both switches"* (service + shortcut, DEC-011).
+  2. **Microphone.** Title: *"To hear what you say"*. Why: *"Only when you press the mic."*
+     - Triggers the system permission dialog; if permanently denied, opens App settings instead (DEC-008).
+- **Supersedes CHG-007's "ask on first mic tap".** Mic is requested here with clear context; ask-on-tap remains as a fallback if revoked later.
+- **Live status:** both cards re-check in `onResume` and whenever `ShowhowService.isConnected` changes. When both are on, mark `onboardingCompleted = true` in `Prefs` and auto-advance to Screen 3 after **600 ms** (cancelled cleanly via `LaunchedEffect` if the user backs out).
+- **Restricted-settings help shown only when needed:** if the user returns from Accessibility settings, the service is still off, and the device is on Android 13+, show one expandable card under Card 1: *"Is the switch greyed out?"* Expanding it shows 3 short numbered steps (App info → ⋮ → Allow restricted settings) + a button to open our App info page. Never show before that.
+- Small text link at the bottom: *"What Showhow sends"* → `SendsActivity`.
+- Back returns to Screen 1 (Language).
 
 ### 4. Screen 3: Ready
-- A big ✓, and **"तैयार! / Ready!"**
-- The two ways to call Showhow, each with a simple drawing:
-  - "आवाज़ कम करने वाला बटन तीन बार दबाइए / Press volume-down three times"
-  - "या स्क्रीन पर यह बटन दबाइए / Or tap this button on screen", with the accessibility-button icon
-- **Live "try it":** while this screen is open, opening the sheet by either method shows a ✓ "बहुत अच्छे! / Well done!" toast, and the sheet opens as normal. It's optional, but good on camera.
-- One button: **"शुरू करें / Start"** → the main screen.
-- If Hindi voice data is missing and the language is Hindi, show one line with a button to the system TTS settings. This isn't a blocker.
+- A big Teal ✓ badge and localized **"Ready!"**
+- Two ways to call Showhow, each with a clear icon/illustration:
+  - *"Press volume-down three times"*
+  - *"Or tap this button on screen"* (with the accessibility-button icon)
+- **Live "try it":** while Screen 3 is visible, opening `ListenSheetActivity` via either shortcut shows a `✓ Well done!` toast (localized) and opens the sheet normally.
+- One primary button: **"Start"** → `MainActivity`.
+- If the phone is offline (or using Android TTS fallback) and the chosen language's on-device voice pack is missing, show a non-blocking one-line note with a button to system TTS settings.
 
-### 5. Look and feel
-- Same high-contrast yellow and black as the overlay. Body text at least 20 sp, buttons at least 64 dp tall, one primary action per screen.
-- No scrolling on a 6.1-inch phone in either language at default font size. It may scroll at the largest font size.
-- Every screen has TalkBack labels, and the status changes are announced.
+### 5. Look and Feel — Warm Ivory + Deep Indigo + Teal Palette (App-Wide + Overlay)
+Replaces the old yellow-and-black scheme across **all app screens AND the accessibility overlay**:
+- **App surfaces:** Warm Ivory background (`#FAF9F6`), crisp white cards (`#FFFFFF`) with subtle slate border (`#E2E8F0`).
+- **Typography & primary actions:** Deep Slate/Indigo text (`#0F172A` / `#1E293B`), Deep Indigo primary buttons (`#3730A3` with `#FFFFFF` text — WCAG AAA contrast ≥ 8.5:1).
+- **Accents & live status:** Teal (`#0D9488` / `#14B8A6`) for active/granted pills, checkmarks, and highlights; muted warm slate (`#475569`) for secondary copy; soft coral/red (`#DC2626`) for errors/recording.
+- **Accessibility Overlay (`Overlay.kt`):**
+  - **Pulsing target ring:** vibrant Indigo/Teal (`#14B8A6` inner stroke + `#FFFFFF` halo + `#0F172A` outer outline) so it remains unmistakably visible over both light and dark third-party apps.
+  - **Hint card:** Deep Slate/Indigo (`#F20F172A`) card with Teal border (`#14B8A6`) and large crisp white text (`#FFFFFF`, single line in the chosen language).
+  - **Live-call pill:** Deep Slate/Indigo (`#F20F172A`) with Teal border (`#14B8A6`) and high-contrast action chips.
+- **Readability & Accessibility:** Body text ≥ 20 sp on onboarding, buttons ≥ 64 dp tall, one primary action per screen. Every screen has TalkBack labels and live-region announcements for status changes.
 
-### 6. Decision log
-New entries:
-- readiness worked out from live state, so no onboarding flag is stored
-- language kept by the system `LocaleManager`, still zero bytes stored by the app
-- mic requested during onboarding, superseding CHG-007, with the ask-on-tap fallback kept
-- one-language hint cards
-- restricted-settings help shown only after a failed attempt
+### 6. Decision Log
+Record new entries in `docs/decisions.md`:
+- Local `SharedPreferences` for non-sensitive preferences while keeping zero user/screen/voice data persisted (supersedes zero-storage clause of DEC-011)
+- Warm Ivory + Deep Indigo + Teal palette across app and overlay
+- 11-language Sarvam multi-lingual stack (STT `saaras:v4` + LLM `sarvam-105b-conversations` + Bulbul TTS with Android TTS fallback; supersedes DEC-039's Android-only default)
+- Mic requested during onboarding (supersedes CHG-007, fallback kept)
+- One-language hint cards & conditional restricted-settings help
 
 ## Boundaries — non-negotiable
 - Two content screens plus Ready. No account, no sign-in, no tutorials, no carousels, no name entry.
-- The app still writes nothing to disk.
+- **Zero user/screen/voice data written to disk.** Only non-sensitive app preferences (`languageCode`, `onboardingCompleted`, `speakHints`, `liveCallMode`) may live in `SharedPreferences` (`allowBackup="false"`).
 - Onboarding never toggles a setting for the user. It only opens the right system page.
 
 ## Out of scope
-Notification permission, battery-optimisation exemption prompts, a first-lesson walkthrough, family or helper accounts, language choices beyond Hindi and English.
-
-If something here is ambiguous, write `NEEDS CLARIFICATION:` in a comment and continue, rather than inventing scope.
+Notification permission, battery-optimisation exemption prompts, a first-lesson walkthrough, family or helper accounts.
 
 ## Verify before you finish
 1. Unit tests:
-   - the readiness logic (four combinations of service and mic state)
-   - which hint line shows for each `Lang`
-   - every string key exists in both `values/` and `values-hi/`
-2. A JVM or instrumented check that no `SharedPreferences`, `DataStore` or file write was added (extend the CI boundary grep to cover `getSharedPreferences`, `DataStore` and `openFileOutput`).
-
-Manual checks on the phone (the human runs these, and they double as the demo rehearsal):
-- [ ] Uninstall, then a fresh `adb install` of the debug APK: tap through and **time it**. Target under 60 s and about 8 taps. Record the actual numbers.
-- [ ] Note whether the restricted-settings block appears for an `adb install` on the Pixel 9a. Then test installing the APK from Files or the browser, which is how judges will install it, and confirm the help card appears and works.
-- [ ] Switch language to English, then Hindi: the hint card, spoken hints and screens follow; flow titles follow
-- [ ] Turn the service off in Settings and reopen the app: it lands on the permission screen with that card marked Off
-- [ ] Ready screen: Volume Down ×3 shows "Well done!"
-- [ ] TalkBack on: every control has a label
+   - Readiness & initial-step routing logic (all combinations of service, mic, and saved language)
+   - Language selection & hint line resolution across all 11 Sarvam languages (including fallback)
+   - String key parity across `values/` and all `values-<lang>/` folders
+   - Server `/v1/tts` (Sarvam Bulbul) proxy test: returns audio bytes, enforces input cap, logs zero hint text/audio
+   - Server `/v1/step` & `/v1/intent` `lang` parameter forwarding test
+2. Manual checks on the phone (demo rehearsal):
+   - [ ] Fresh install → tap through and time it (target under 60 s and ~8 taps)
+   - [ ] Test sideloaded APK (Files/browser) on Android 13+ to confirm restricted-settings help card appears after a failed attempt
+   - [ ] Switch across multiple languages (e.g. English → Hindi → Tamil/Telugu): UI screens, hint card, Sarvam Bulbul spoken hints, and STT follow
+   - [ ] Disable network / server: spoken hints fall back seamlessly to Android on-device TTS
+   - [ ] Turn service off in Settings and reopen app: lands directly on Screen 2 (Permissions) with Screen guidance marked Off
+   - [ ] Ready screen: Volume Down ×3 shows localized "Well done!" toast
+   - [ ] TalkBack on: every control has a label

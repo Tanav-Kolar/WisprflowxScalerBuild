@@ -1,6 +1,10 @@
 package app.showhow
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -44,10 +48,36 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            super.attachBaseContext(Prefs.localizedContext(newBase))
+        } else {
+            super.attachBaseContext(newBase)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Prefs.init(this)
         ModelRegistry.init(this)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+
+        val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val setupStep = SetupRouter.entryStep(
+            serviceConnected = ShowhowService.isConnected,
+            micGranted = micGranted,
+            hasSavedLanguage = Prefs.hasSavedLanguage(this),
+        )
+        if (setupStep != null) {
+            startActivity(SetupActivity.intent(this, setupStep))
+            finish()
+            return
+        }
+
+        setContent {
+            ShowhowTheme {
+                Surface(Modifier.fillMaxSize(), color = ShowhowColors.IvoryBg) { Screen() }
+            }
+        }
     }
 
     @Composable
@@ -65,7 +95,10 @@ class MainActivity : ComponentActivity() {
                 stringResource(if (ShowhowService.isConnected) R.string.status_on else R.string.status_off),
                 style = MaterialTheme.typography.titleLarge,
             )
-            Button(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+            Button(onClick = { startActivity(SetupActivity.intent(this@MainActivity, SetupStep.LANGUAGE)) }) {
+                Text(stringResource(R.string.main_setup_button))
+            }
+            OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                 Text(stringResource(R.string.open_accessibility_settings))
             }
             OutlinedButton(onClick = { startActivity(Intent(this@MainActivity, SendsActivity::class.java)) }) {
@@ -74,14 +107,14 @@ class MainActivity : ComponentActivity() {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Switch(
                     checked = ShowhowService.speakHints,
-                    onCheckedChange = { ShowhowService.speakHints = it },
+                    onCheckedChange = { Prefs.setSpeakHints(this@MainActivity, it) },
                 )
                 Text(stringResource(R.string.main_speak_hints))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Switch(
                     checked = ShowhowService.liveCallMode,
-                    onCheckedChange = { ShowhowService.liveCallMode = it },
+                    onCheckedChange = { Prefs.setLiveCallMode(this@MainActivity, it) },
                 )
                 Text(stringResource(R.string.main_live_call_mode))
             }
