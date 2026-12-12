@@ -18,7 +18,7 @@ android {
         versionCode = 1
         versionName = "0.0.1"
         resValue("string", "app_name", appName)
-        val serverBaseUrl = (project.findProperty("showhow.serverBaseUrl") as? String) ?: "http://127.0.0.1:8000"
+        val serverBaseUrl = (project.findProperty("showhow.serverBaseUrl") as? String) ?: "https://showhow-server-638554012934.asia-south1.run.app"
         buildConfigField("String", "SERVER_BASE_URL", "\"$serverBaseUrl\"")
         // The system shows this in Accessibility settings and cannot format it, so it is built here.
         // NEEDS CLARIFICATION: a translated copy will need a per-locale value.

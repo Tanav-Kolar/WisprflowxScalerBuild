@@ -1,0 +1,22 @@
+# Only upload Dockerfile, server/ (sans secrets/logs), and planner/ to Cloud Build / Cloud Run.
+.git/
+.github/
+.gitignore
+.agents/
+android/
+evals/
+docs/
+flows/
+checkpoint-steer-docs/
+server/.env
+server/.env.*
+server/logs/
+server/tests/
+server/docker-compose.yml
+server/Dockerfile
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.pytest_cache/
+*.md
+!planner/*.md
