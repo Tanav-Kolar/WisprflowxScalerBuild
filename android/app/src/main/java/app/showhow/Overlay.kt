@@ -34,7 +34,7 @@ enum class CallBarState {
 
 /**
  * Accessibility overlay manager drawn strictly via TYPE_ACCESSIBILITY_OVERLAY:
- * 1) Full-screen non-touchable guide canvas (pulsing yellow/black ring + bilingual hint card).
+ * 1) Full-screen non-touchable guide canvas (pulsing Teal/White/Slate ring + single-language hint card).
  * 2) Compact touchable live-call control pill (status, mute, repeat, stop) while a session runs.
  */
 class Overlay(
@@ -61,12 +61,13 @@ class Overlay(
             return
         }
         ensureCallBar()
+        val loc = Prefs.localizedContext(context)
         val label = when (state) {
-            CallBarState.LISTENING -> "🟢 ${context.getString(R.string.call_status_listening)}"
-            CallBarState.SPEAKING -> "🔊 ${context.getString(R.string.call_status_speaking)}"
-            CallBarState.THINKING -> "⏳ ${context.getString(R.string.call_status_thinking)}"
-            CallBarState.MUTED -> "🔇 ${context.getString(R.string.call_status_muted)}"
-            CallBarState.PRIVATE_PAUSED -> "🔒 ${context.getString(R.string.call_status_private)}"
+            CallBarState.LISTENING -> "🟢 ${loc.getString(R.string.call_status_listening)}"
+            CallBarState.SPEAKING -> "🔊 ${loc.getString(R.string.call_status_speaking)}"
+            CallBarState.THINKING -> "⏳ ${loc.getString(R.string.call_status_thinking)}"
+            CallBarState.MUTED -> "🔇 ${loc.getString(R.string.call_status_muted)}"
+            CallBarState.PRIVATE_PAUSED -> "🔒 ${loc.getString(R.string.call_status_private)}"
             CallBarState.HIDDEN -> ""
         }
         callStatusText?.text = label
@@ -77,20 +78,20 @@ class Overlay(
     fun showRingAndHint(bounds: Rect4, hint: Hint) {
         mainHandler.removeCallbacks(hideAfterDone)
         ensureGuideWindow()
-        guideView?.setState(targetBounds = bounds, hi = hint.hi, en = hint.en)
+        guideView?.setState(targetBounds = bounds, text = hint.textFor(Prefs.currentLang))
     }
 
     fun showMessage(hi: String, en: String, preserveRing: Boolean = false) {
         mainHandler.removeCallbacks(hideAfterDone)
         ensureGuideWindow()
         val bounds = if (preserveRing) guideView?.currentBounds() else null
-        guideView?.setState(targetBounds = bounds, hi = hi, en = en)
+        guideView?.setState(targetBounds = bounds, text = Hint(hi = hi, en = en).textFor(Prefs.currentLang))
     }
 
     fun showSay(hint: Hint, autoHide: Boolean) {
         mainHandler.removeCallbacks(hideAfterDone)
         ensureGuideWindow()
-        guideView?.setState(targetBounds = null, hi = hint.hi, en = hint.en)
+        guideView?.setState(targetBounds = null, text = hint.textFor(Prefs.currentLang))
         if (autoHide) {
             mainHandler.postDelayed(hideAfterDone, 4_000L)
         }
@@ -99,10 +100,10 @@ class Overlay(
     fun showDoneAndAutoHide() {
         mainHandler.removeCallbacks(hideAfterDone)
         ensureGuideWindow()
+        val loc = Prefs.localizedContext(context)
         guideView?.setState(
             targetBounds = null,
-            hi = context.getString(R.string.overlay_complete_hi),
-            en = context.getString(R.string.overlay_complete_en),
+            text = loc.getString(R.string.overlay_complete),
         )
         mainHandler.postDelayed(hideAfterDone, 3_000L)
     }
@@ -123,9 +124,9 @@ class Overlay(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(6), dp(8), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EB111111"))
+                setColor(Color.parseColor("#F20F172A"))
                 cornerRadius = dp(24).toFloat()
-                setStroke(dp(2), Color.parseColor("#FFD600"))
+                setStroke(dp(2), Color.parseColor("#14B8A6"))
             }
         }
 
@@ -162,17 +163,18 @@ class Overlay(
             }
         }
 
-        val mute = actionChip("🎤", "#2E2E2E", Color.WHITE) { onMuteToggled?.invoke() }
+        val mute = actionChip("🎤", "#1E293B", Color.WHITE) { onMuteToggled?.invoke() }
         muteButton = mute
         pill.addView(mute)
 
-        val repeat = actionChip("🔁", "#2E2E2E", Color.WHITE) { onRepeatClicked?.invoke() }
+        val repeat = actionChip("🔁", "#1E293B", Color.WHITE) { onRepeatClicked?.invoke() }
         pill.addView(repeat)
 
+        val loc = Prefs.localizedContext(context)
         val stop = actionChip(
-            "✕ ${context.getString(R.string.overlay_stop_hi)}",
-            "#FFD600",
-            Color.BLACK,
+            "✕ ${loc.getString(R.string.overlay_stop)}",
+            "#14B8A6",
+            Color.parseColor("#0F172A"),
         ) { onStopClicked?.invoke() }
         pill.addView(stop)
 
@@ -245,43 +247,44 @@ class Overlay(
 
         private val ringPadPx = 8f * density
         private val ringCornerPx = 12f * density
-        private val cardPadPx = 16f * density
-        private val cardGapPx = 16f * density
-        private val cardCornerPx = 16f * density
+        private val cardPadHPx = 14f * density
+        private val cardPadVPx = 9f * density
+        private val cardGapPx = 10f * density
+        private val cardCornerPx = 12f * density
 
-        private val blackOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val outerOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.BLACK
-            // 5 dp yellow stroke + 2 dp black outline on each side = 9 dp outer black stroke.
-            strokeWidth = 9f * density
+            color = Color.parseColor("#0F172A")
+            // Deep Slate outer outline + White halo + Teal inner stroke = visible over both light and dark apps.
+            strokeWidth = 11f * density
         }
-        private val yellowRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val whiteHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#FFD600")
-            strokeWidth = 5f * density
+            color = Color.WHITE
+            strokeWidth = 7.5f * density
+        }
+        private val tealRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#14B8A6")
+            strokeWidth = 4.5f * density
         }
         private val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#EB000000")
+            color = Color.parseColor("#F20F172A")
         }
         private val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#FFD600")
-            strokeWidth = 3f * density
+            color = Color.parseColor("#14B8A6")
+            strokeWidth = 2f * density
         }
-        private val hiTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val hintTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 22f * scaledDensity
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        private val enTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFF5C0")
             textSize = 16f * scaledDensity
+            typeface = Typeface.DEFAULT_BOLD
         }
 
         private var targetBounds: Rect4? = null
-        private var hiText: String = ""
-        private var enText: String = ""
+        private var hintText: String = ""
 
         fun currentBounds(): Rect4? = targetBounds
         private var pulseScale: Float = 1f
@@ -291,10 +294,9 @@ class Overlay(
 
         private var animator: ValueAnimator? = null
 
-        fun setState(targetBounds: Rect4?, hi: String, en: String) {
+        fun setState(targetBounds: Rect4?, text: String) {
             this.targetBounds = targetBounds
-            this.hiText = hi
-            this.enText = en
+            this.hintText = text
             if (targetBounds != null && !targetBounds.isEmpty) {
                 startAnimationIfAllowed()
             } else {
@@ -359,32 +361,38 @@ class Overlay(
                 hasRing = true
                 canvas.save()
                 canvas.scale(pulseScale, pulseScale, ringRect.centerX(), ringRect.centerY())
-                canvas.drawRoundRect(ringRect, ringCornerPx, ringCornerPx, blackOutlinePaint)
-                canvas.drawRoundRect(ringRect, ringCornerPx, ringCornerPx, yellowRingPaint)
+                canvas.drawRoundRect(ringRect, ringCornerPx, ringCornerPx, outerOutlinePaint)
+                canvas.drawRoundRect(ringRect, ringCornerPx, ringCornerPx, whiteHaloPaint)
+                canvas.drawRoundRect(ringRect, ringCornerPx, ringCornerPx, tealRingPaint)
                 canvas.restore()
             }
 
-            if (hiText.isNotEmpty() || enText.isNotEmpty()) {
+            if (hintText.isNotEmpty()) {
                 drawHintCard(canvas, hasRing)
             }
         }
 
         private fun drawHintCard(canvas: Canvas, hasRing: Boolean) {
-            val maxCardWidth = (width * 0.90f).toInt().coerceAtLeast(1)
-            val innerMaxWidth = (maxCardWidth - (cardPadPx * 2).toInt()).coerceAtLeast(1)
+            val maxCardWidth = (width * 0.80f).toInt().coerceAtLeast(1)
+            val innerMaxWidth = (maxCardWidth - (cardPadHPx * 2).toInt()).coerceAtLeast(1)
 
-            val hiLayout = StaticLayout.Builder
-                .obtain(hiText, 0, hiText.length, hiTextPaint, innerMaxWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .build()
-            val enLayout = StaticLayout.Builder
-                .obtain(enText, 0, enText.length, enTextPaint, innerMaxWidth)
+            val measuredLayout = StaticLayout.Builder
+                .obtain(hintText, 0, hintText.length, hintTextPaint, innerMaxWidth)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .build()
 
-            val textGapPx = 6f * density
-            val cardHeight = cardPadPx * 2 + hiLayout.height + textGapPx + enLayout.height
-            val cardWidth = maxCardWidth.toFloat()
+            var maxLineW = 0f
+            for (i in 0 until measuredLayout.lineCount) {
+                maxLineW = maxOf(maxLineW, measuredLayout.getLineWidth(i))
+            }
+            val tightInnerWidth = maxLineW.toInt().coerceIn(1, innerMaxWidth)
+            val textLayout = StaticLayout.Builder
+                .obtain(hintText, 0, hintText.length, hintTextPaint, tightInnerWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .build()
+
+            val cardHeight = cardPadVPx * 2 + textLayout.height
+            val cardWidth = tightInnerWidth + cardPadHPx * 2
             val cardLeft = (width - cardWidth) / 2f
 
             val safeTop = 48f * density
@@ -408,10 +416,8 @@ class Overlay(
             canvas.drawRoundRect(cardRect, cardCornerPx, cardCornerPx, cardBorderPaint)
 
             canvas.save()
-            canvas.translate(cardLeft + cardPadPx, cardTop + cardPadPx)
-            hiLayout.draw(canvas)
-            canvas.translate(0f, hiLayout.height + textGapPx)
-            enLayout.draw(canvas)
+            canvas.translate(cardLeft + cardPadHPx, cardTop + cardPadVPx)
+            textLayout.draw(canvas)
             canvas.restore()
         }
     }

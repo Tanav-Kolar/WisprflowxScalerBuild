@@ -23,6 +23,7 @@ import app.showhow.voice.AndroidTts
 import app.showhow.voice.CallMicLoop
 import app.showhow.voice.MidSessionCommand
 import app.showhow.voice.PcmAudio
+import app.showhow.voice.SarvamBulbulSpeaker
 import app.showhow.voice.SpeakDeduper
 import app.showhow.voice.SttResult
 import app.showhow.voice.VoiceCommands
@@ -41,6 +42,8 @@ class ShowhowService : AccessibilityService() {
         private const val SETTLE_DELAY_MS = 150L
         private const val PLANNER_SETTLE_DELAY_MS = 350L
         private const val START_DELAY_MS = 250L
+        private const val IDLE_NUDGE_INITIAL_MS = 5_000L
+        private const val IDLE_NUDGE_REPEAT_MS = 7_000L
         private const val CHECK_SCREEN_DELAY_MS = 300L
         private const val CHECK_SCREEN_RETRY_MS = 150L
         private const val CHECK_SCREEN_MAX_RETRIES = 4
@@ -156,7 +159,7 @@ class ShowhowService : AccessibilityService() {
 
     private var overlay: Overlay? = null
     private var engine: StepEngine? = null
-    private var tts: AndroidTts? = null
+    private var tts: SarvamBulbulSpeaker? = null
     private val speakDeduper = SpeakDeduper()
     private var lastSpokenHint: Hint? = null
     private var callMicLoop: CallMicLoop? = null
@@ -169,9 +172,10 @@ class ShowhowService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        Prefs.init(this)
         isConnected = true
         cachedFlows = FlowAssets.loadAll(this)
-        tts = AndroidTts(this)
+        tts = SarvamBulbulSpeaker(AndroidTts(this))
         hindiTtsAvailable = tts?.hindiVoiceAvailable ?: true
         overlay = Overlay(
             context = this,
@@ -280,11 +284,10 @@ class ShowhowService : AccessibilityService() {
         endSession()
         SendLog.resetSessionDedupe()
         ModelRegistry.init(this)
-        val appName = getString(R.string.app_name)
-        val refusalHint = Hint(
-            hi = getString(R.string.refusal_hi, appName),
-            en = getString(R.string.refusal_en, appName),
-        )
+        val loc = Prefs.localizedContext(this)
+        val appName = loc.getString(R.string.app_name)
+        val refusalText = loc.getString(R.string.refusal_text, appName)
+        val refusalHint = Hint(hi = refusalText, en = refusalText)
         val deviceInfo = "${Build.MANUFACTURER} / Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT}"
         val planner = PlannerSource(
             goal = goal,
@@ -308,16 +311,16 @@ class ShowhowService : AccessibilityService() {
     }
 
     private fun completeSessionWithVoice() {
+        cancelIdleNudge()
         stopCallMic()
         activePlanner?.cancel()
         activePlanner = null
         engine = null
         isSessionActive = false
         pausedForBlocked = false
-        val doneHint = Hint(
-            hi = getString(R.string.overlay_complete_hi),
-            en = getString(R.string.overlay_complete_en),
-        )
+        val loc = Prefs.localizedContext(this)
+        val doneText = loc.getString(R.string.overlay_complete)
+        val doneHint = Hint(hi = doneText, en = doneText)
         overlay?.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
         overlay?.showDoneAndAutoHide()
         speakIfChanged("done", doneHint)
@@ -332,6 +335,7 @@ class ShowhowService : AccessibilityService() {
 
     private fun endSession() {
         mainHandler.removeCallbacks(settleRunnable)
+        cancelIdleNudge()
         stopCallMic()
         tts?.stop()
         speakDeduper.reset()
@@ -423,14 +427,49 @@ class ShowhowService : AccessibilityService() {
         updateCallBar()
     }
 
+    private val idleNudgeRunnable = Runnable {
+        if (!isSessionActive || pausedForBlocked || handlingCallUtterance || !speakHints) return@Runnable
+        val engineTts = tts ?: return@Runnable
+        val hint = lastSpokenHint ?: return@Runnable
+        if (!engineTts.isSpeaking) {
+            engineTts.speak(hint) {
+                mainHandler.post {
+                    updateCallBar()
+                    scheduleIdleNudge(IDLE_NUDGE_REPEAT_MS)
+                }
+            }
+            updateCallBar()
+        } else {
+            scheduleIdleNudge(IDLE_NUDGE_REPEAT_MS)
+        }
+    }
+
+    private fun scheduleIdleNudge(delayMs: Long = IDLE_NUDGE_INITIAL_MS) {
+        mainHandler.removeCallbacks(idleNudgeRunnable)
+        if (isSessionActive && !pausedForBlocked && speakHints) {
+            mainHandler.postDelayed(idleNudgeRunnable, delayMs)
+        }
+    }
+
+    private fun cancelIdleNudge() {
+        mainHandler.removeCallbacks(idleNudgeRunnable)
+    }
+
     private fun speakIfChanged(key: String, hint: Hint) {
         lastSpokenHint = hint
         val engineTts = tts
         hindiTtsAvailable = engineTts?.hindiVoiceAvailable ?: true
         if (!speakHints || engineTts == null) return
         if (!speakDeduper.shouldSpeak(key, hint)) return
+        val shouldNudge = key != "done" && key != "blocked" && !key.startsWith("say:true")
+        cancelIdleNudge()
         engineTts.speak(hint) {
-            mainHandler.post { updateCallBar() }
+            mainHandler.post {
+                updateCallBar()
+                if (shouldNudge) {
+                    scheduleIdleNudge(IDLE_NUDGE_INITIAL_MS)
+                }
+            }
         }
         updateCallBar()
     }
@@ -452,7 +491,8 @@ class ShowhowService : AccessibilityService() {
         }
         serviceScope.launch(Dispatchers.IO) {
             val sttResult = try {
-                VoiceRegistry.buildStt(this@ShowhowService).transcribe(audio, langHint = "unknown")
+                VoiceRegistry.buildStt(this@ShowhowService)
+                    .transcribe(audio, langHint = Prefs.currentLang.bcp47)
             } finally {
                 audio.clear()
             }
@@ -492,15 +532,12 @@ class ShowhowService : AccessibilityService() {
     }
 
     private fun routeMidSessionUtterance(text: String) {
-        val appName = getString(R.string.app_name)
-        val refusalHint = Hint(
-            hi = getString(R.string.refusal_hi, appName),
-            en = getString(R.string.refusal_en, appName),
-        )
-        val unclearHint = Hint(
-            hi = getString(R.string.unclear_hi),
-            en = getString(R.string.unclear_en),
-        )
+        val loc = Prefs.localizedContext(this)
+        val appName = loc.getString(R.string.app_name)
+        val refusalText = loc.getString(R.string.refusal_text, appName)
+        val unclearText = loc.getString(R.string.unclear_text)
+        val refusalHint = Hint(hi = refusalText, en = refusalText)
+        val unclearHint = Hint(hi = unclearText, en = unclearText)
         serviceScope.launch {
             ModelRegistry.init(this@ShowhowService)
             val router = IntentRouter(
@@ -590,7 +627,8 @@ class ShowhowService : AccessibilityService() {
 
     private fun renderDecision(decision: StepDecision, snapshot: ScreenSnapshot) {
         val ov = overlay ?: return
-        val appName = getString(R.string.app_name)
+        val loc = Prefs.localizedContext(this)
+        val appName = loc.getString(R.string.app_name)
 
         // Auto-pause live-call mic on blocked/private screens (banking, UPI, password) and resume on leaving.
         val isBlocked = decision is StepDecision.Blocked
@@ -613,10 +651,8 @@ class ShowhowService : AccessibilityService() {
                         ov.showMessage(hi = hi, en = en)
                         speakIfChanged("show_scroll:${decision.stepId}", Hint(hi = hi, en = en))
                     } else {
-                        val notFoundHint = Hint(
-                            hi = getString(R.string.overlay_not_found_hi),
-                            en = getString(R.string.overlay_not_found_en),
-                        )
+                        val msg = loc.getString(R.string.overlay_not_found)
+                        val notFoundHint = Hint(hi = msg, en = msg)
                         ov.showMessage(hi = notFoundHint.hi, en = notFoundHint.en)
                         speakIfChanged("show_not_found:${decision.stepId}", notFoundHint)
                     }
@@ -638,8 +674,9 @@ class ShowhowService : AccessibilityService() {
                     hi = pair.first
                     en = pair.second
                 } else {
-                    hi = getString(R.string.overlay_not_found_hi)
-                    en = getString(R.string.overlay_not_found_en)
+                    val msg = loc.getString(R.string.overlay_not_found)
+                    hi = msg
+                    en = msg
                 }
                 ov.showMessage(hi = hi, en = en, preserveRing = decision.preserveRing)
                 speakIfChanged("not_found:${decision.stepId}", Hint(hi = hi, en = en))
@@ -659,10 +696,8 @@ class ShowhowService : AccessibilityService() {
             }
 
             is StepDecision.OffPath -> {
-                val offPathHint = Hint(
-                    hi = getString(R.string.overlay_off_path_hi),
-                    en = getString(R.string.overlay_off_path_en),
-                )
+                val msg = loc.getString(R.string.overlay_off_path)
+                val offPathHint = Hint(hi = msg, en = msg)
                 val backBounds = findSystemBackBounds()
                 if (backBounds != null && !backBounds.isEmpty) {
                     ov.showRingAndHint(backBounds, offPathHint)
@@ -673,10 +708,8 @@ class ShowhowService : AccessibilityService() {
             }
 
             is StepDecision.Blocked -> {
-                val blockedHint = Hint(
-                    hi = getString(R.string.overlay_blocked_hi, appName),
-                    en = getString(R.string.overlay_blocked_en, appName),
-                )
+                val msg = loc.getString(R.string.overlay_blocked, appName)
+                val blockedHint = Hint(hi = msg, en = msg)
                 ov.showMessage(hi = blockedHint.hi, en = blockedHint.en)
                 speakIfChanged("blocked", blockedHint)
             }
@@ -812,22 +845,25 @@ class ShowhowService : AccessibilityService() {
     }
 
     private fun scrollHintFor(snapshot: ScreenSnapshot, clippedTarget: Rect4?): Pair<String, String> {
+        val loc = Prefs.localizedContext(this)
         val dm = resources.displayMetrics
         if (clippedTarget != null && !clippedTarget.isEmpty) {
             val midY = (clippedTarget.top + clippedTarget.bottom) / 2
-            return if (midY < dm.heightPixels / 2) {
-                getString(R.string.overlay_scroll_up_hi) to getString(R.string.overlay_scroll_up_en)
+            val msg = if (midY < dm.heightPixels / 2) {
+                loc.getString(R.string.overlay_scroll_up)
             } else {
-                getString(R.string.overlay_scroll_hi) to getString(R.string.overlay_scroll_en)
+                loc.getString(R.string.overlay_scroll)
             }
+            return msg to msg
         }
         val canDown = snapshot.elements.any { it.scrollable && it.visible && it.canScrollForward }
         val canUp = snapshot.elements.any { it.scrollable && it.visible && it.canScrollBackward }
-        return when {
-            canUp && !canDown -> getString(R.string.overlay_scroll_up_hi) to getString(R.string.overlay_scroll_up_en)
-            canUp && canDown -> getString(R.string.overlay_scroll_both_hi) to getString(R.string.overlay_scroll_both_en)
-            else -> getString(R.string.overlay_scroll_hi) to getString(R.string.overlay_scroll_en)
+        val msg = when {
+            canUp && !canDown -> loc.getString(R.string.overlay_scroll_up)
+            canUp && canDown -> loc.getString(R.string.overlay_scroll_both)
+            else -> loc.getString(R.string.overlay_scroll)
         }
+        return msg to msg
     }
 
     private fun openSheet() {
