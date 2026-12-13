@@ -40,7 +40,7 @@ class ShowhowService : AccessibilityService() {
         private const val ENGINE_TAG = "SHOWHOW_ENGINE"
         private const val SANITIZED_TAG = "SHOWHOW_SANITIZED"
         private const val SETTLE_DELAY_MS = 150L
-        private const val PLANNER_SETTLE_DELAY_MS = 350L
+        private const val PLANNER_SETTLE_DELAY_MS = 700L
         private const val START_DELAY_MS = 250L
         private const val IDLE_NUDGE_INITIAL_MS = 5_000L
         private const val IDLE_NUDGE_REPEAT_MS = 7_000L

@@ -225,4 +225,37 @@ class PlannerSourceTest {
         assertEquals(StepDecision.Blocked, decision)
         assertEquals(0, backend.calls)
     }
+
+    @Test
+    fun rapidUnsureBurstWithCustomHintDoesNotBailOutEarly() = runTest {
+        var fakeNow = 10_000L
+        val backend = FakeStepBackend {
+            StepOut(
+                action = "unsure",
+                n = null,
+                hint = Hint("ऊपर से नीचे खिसकाएँ", "Slide down from the top"),
+                expected = "Quick Settings",
+                confidence = 0.7,
+            )
+        }
+        val source = PlannerSource(
+            goal = "Increase brightness",
+            resilient = Resilient({ listOf(backend) }),
+            scope = this,
+            onDecisionReady = {},
+            refusalHint = refusalHint,
+            nowMs = { fakeNow },
+        )
+        val session = SessionState("p")
+
+        // 5 rapid transition frames 400 ms apart should NOT burn through the 3-unsure cap
+        for (i in 1..5) {
+            val snap = sampleSnapshot(label = "Frame $i")
+            source.next(session, snap)
+            advanceUntilIdle()
+            val d = source.next(session, snap)
+            assertTrue("Should not bail out during transition burst #$i, got $d", d is StepDecision.NotFound)
+            fakeNow += 400L
+        }
+    }
 }

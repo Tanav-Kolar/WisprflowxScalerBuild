@@ -264,3 +264,17 @@ A running log of real-world Android, accessibility, privacy, and UX challenges c
   2. Feed in-memory `PcmAudio` to `SpeechRecognizer.createOnDeviceSpeechRecognizer` (API 33+) through an OS kernel pipe (`ParcelFileDescriptor.createPipe()`) — zero disk writes — never falling back silently to cloud Google STT, and declare `TTS_SERVICE` + `RecognitionService` in `<queries>`.
 - **Judge / Video Voiceover:**
   > "In a real living room with a TV playing, a fixed silence threshold breaks. Our recorder calibrates to the room's background noise in the first quarter-second, and if the cloud STT times out, we pipe the in-memory audio straight into Android's offline recognizer through a kernel pipe—so not a single byte of audio ever touches disk."
+
+---
+
+## CHG-022 — Non-Clickable `SeekBar` Sliders Dropped & Transition-Burst Premature Bailout (Caught on Pixel 9a)
+- **Area:** Spec 03 — `Sanitizer`, `ShowhowService`, `PlannerSource`, & `step.prompt.md`
+- **The Problem (Simple & Technical):**
+  Live untethered testing of *"increase the brightness"* on Pixel 9a exposed two compounding issues:
+  1. Android's brightness/volume `SeekBar` widgets report `clickable = false`, so `Sanitizer` dropped them as `NOT_ACTIONABLE` — leaving the AI planner completely blind to the brightness slider in Quick Settings and Settings.
+  2. `PLANNER_SETTLE_DELAY_MS` (350 ms) fired 7 `/v1/step` calls in 4 seconds during the Quick Settings pull-down animation; each intermediate `unsure` incremented `consecutiveUnsure` and terminated the session with *"I can't help further here…"* right after the user's first action.
+- **The Fix:**
+  1. Keep visible `SeekBar`/`Slider` widgets in `Sanitizer` (still dropping any password/wrapper nodes) and map them to `role = "slider"`, with explicit slider guidance in `planner/step.prompt.md`.
+  2. Increase `PLANNER_SETTLE_DELAY_MS` to `700 ms` and add a `2.5 s` burst cooldown in `PlannerSource.recordUnsure` for valid custom-hint `unsure` frames so scroll/shade animations cannot prematurely burn through the session limit.
+- **Judge / Video Voiceover:**
+  > "When we tested 'increase brightness' untethered on a Pixel 9a, we caught two subtle Android quirks: brightness sliders report `clickable = false`, so our sanitizer was hiding them from the AI, and shade animations fired 7 snapshots in 4 seconds—tripping our bailout limit. Keeping `SeekBar` widgets as `role: slider` and adding a 2.5-second transition cooldown fixed both cleanly."

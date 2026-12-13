@@ -31,6 +31,8 @@ class PlannerSource(
     private val maxSteps: Int = MAX_STEPS,
     private val maxConsecutiveUnsure: Int = MAX_CONSECUTIVE_UNSURE,
     private val maxScrollableUnsure: Int = MAX_SCROLLABLE_UNSURE,
+    private val unsureCooldownMs: Long = UNSURE_COOLDOWN_MS,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val onContractViolation: (String) -> Unit = {},
 ) : StepSource {
 
@@ -41,6 +43,7 @@ class PlannerSource(
     private var lastShownHintEn: String? = null
     private var stepCount = 0
     private var consecutiveUnsure = 0
+    private var lastUnsureAtMs = Long.MIN_VALUE
 
     private var inFlightSignature: String? = null
     private var inFlightJob: Job? = null
@@ -173,15 +176,24 @@ class PlannerSource(
     }
 
     private fun recordUnsure(customHint: Hint? = null, limit: Int = maxConsecutiveUnsure): StepDecision {
-        consecutiveUnsure++
+        val hasCustomHint = customHint != null &&
+            customHint.hi.isNotBlank() &&
+            customHint.en.isNotBlank() &&
+            customHint != UNSURE_HINT
+        val now = nowMs()
+        // Rapid scroll/transition animations shouldn't burn through the unsure cap in 3 seconds
+        // when the model is giving a valid gesture hint (e.g. "Slide down" / "Scroll down").
+        val withinBurstCooldown = hasCustomHint &&
+            lastUnsureAtMs != Long.MIN_VALUE &&
+            (now - lastUnsureAtMs) < unsureCooldownMs
+        if (!withinBurstCooldown) {
+            consecutiveUnsure++
+            lastUnsureAtMs = now
+        }
         return if (consecutiveUnsure >= limit) {
             StepDecision.Say(LIMIT_HINT, endsSession = true)
         } else {
-            val chosenHint = if (customHint != null && customHint.hi.isNotBlank() && customHint.en.isNotBlank()) {
-                customHint
-            } else {
-                UNSURE_HINT
-            }
+            val chosenHint = if (hasCustomHint) customHint else UNSURE_HINT
             StepDecision.NotFound(
                 stepId = "planner-unsure",
                 hint = chosenHint,
@@ -204,6 +216,7 @@ class PlannerSource(
         const val MAX_STEPS = 15
         const val MAX_CONSECUTIVE_UNSURE = 3
         const val MAX_SCROLLABLE_UNSURE = 6
+        const val UNSURE_COOLDOWN_MS = 2_500L
         const val MAX_HISTORY = 8
 
         val LOOKING_HINT = Hint(

@@ -141,4 +141,25 @@ class SanitizerTest {
         // Ensure raw class names never leak into roles
         assertFalse(serialized.contains("android.widget."))
     }
+
+    @Test
+    fun keepsNonClickableSeekBarAsSlider() {
+        val snap = ScreenSnapshot(
+            packageName = "com.android.systemui",
+            elements = listOf(
+                el(
+                    id = 0,
+                    className = "android.widget.SeekBar",
+                    desc = "Display brightness",
+                    clickable = false,
+                    bounds = Rect4(40, 120, 1000, 220),
+                ),
+            ),
+            takenAtMs = 1_000L,
+        )
+        val ok = Sanitizer.sanitize(snap) as SanitizeResult.Ok
+        assertEquals(1, ok.payload.elements.size)
+        assertEquals("slider", ok.payload.elements[0].role)
+        assertEquals("Display brightness", ok.payload.elements[0].label)
+    }
 }

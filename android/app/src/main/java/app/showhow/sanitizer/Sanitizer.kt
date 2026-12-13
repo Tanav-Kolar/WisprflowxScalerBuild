@@ -117,15 +117,17 @@ object Sanitizer {
             .filter { it.parentId != null }
             .groupBy { it.parentId!! }
 
-        // 2 & 3. Keep only clickable & visible elements; drop password nodes and clickable wrappers around password nodes.
+        // 2 & 3. Keep visible clickable elements AND visible sliders (SeekBar/Slider often report clickable=false);
+        // drop password nodes and wrappers around password nodes.
         val dropReasonsById = HashMap<Int, List<Rule>>(screen.elements.size)
         val actionable = ArrayList<UiElement>(screen.elements.size)
         for (el in screen.elements) {
+            val isSlider = isSliderClass(el.className)
             val dropRules = buildList {
                 if (el.password) add(Rule.PASSWORD)
                 if (!el.password && hasPasswordDescendant(el.id, childrenByParent)) add(Rule.PASSWORD_WRAPPER)
                 if (!el.visible) add(Rule.INVISIBLE)
-                if (!el.clickable) add(Rule.NOT_ACTIONABLE)
+                if (!el.clickable && !isSlider) add(Rule.NOT_ACTIONABLE)
             }
             if (dropRules.isEmpty()) {
                 actionable.add(el)
@@ -341,10 +343,16 @@ object Sanitizer {
         )
     }
 
+    private fun isSliderClass(className: String): Boolean {
+        val simple = className.substringAfterLast('.').lowercase()
+        return "seekbar" in simple || "slider" in simple
+    }
+
     private fun deriveRole(className: String, insideScrollable: Boolean): String {
         val simple = className.substringAfterLast('.').lowercase()
         return when {
             "edittext" in simple || "autocomplete" in simple -> "text_field"
+            "seekbar" in simple || "slider" in simple -> "slider"
             "checkbox" in simple || "checkedtextview" in simple -> "checkbox"
             "switch" in simple || "togglebutton" in simple -> "switch"
             "tab" in simple -> "tab"
