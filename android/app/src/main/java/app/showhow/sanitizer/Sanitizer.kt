@@ -159,7 +159,14 @@ object Sanitizer {
 
             val rawLabel = extractLabel(el, childrenByParent)
             val isSafeChrome = rawLabel.trim().lowercase() in SAFE_STATIC_CHROME_LABELS
-            if (isPersonalApp && insideScrollable && !isSafeChrome) {
+            val viewIdLower = el.viewId?.lowercase().orEmpty()
+            val isPersonalHeader = isPersonalApp && (
+                "conversation_contact" in viewIdLower ||
+                    "contact_name" in viewIdLower ||
+                    "recipient" in viewIdLower ||
+                    "chat_title" in viewIdLower
+                )
+            if (isPersonalApp && (insideScrollable || isPersonalHeader) && !isSafeChrome) {
                 itemCounter++
                 label = "<ITEM_$itemCounter>"
                 outcome = Outcome.MASKED

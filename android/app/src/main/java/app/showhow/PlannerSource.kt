@@ -39,8 +39,13 @@ class PlannerSource(
     private val onContractViolation: (String) -> Unit = {},
 ) : StepSource {
 
+    private data class CachedDecision(
+        val decision: StepDecision,
+        val chosenN: Int? = null,
+    )
+
     private val lock = Any()
-    private val cache = mutableMapOf<String, StepDecision>()
+    private val cache = mutableMapOf<String, CachedDecision>()
     private val history = mutableListOf<StepHistoryEntry>()
     private var lastShownPayloadJson: String? = null
     private var lastShownHintEn: String? = null
@@ -87,14 +92,23 @@ class PlannerSource(
             }
 
             val sig = signatureFor(payloadJson, goal, stepCount)
-            cache[sig]?.let { return it }
+            cache[sig]?.let { cached ->
+                val dec = cached.decision
+                if (dec is StepDecision.Show && cached.chosenN != null) {
+                    val freshTargetId = ok.localMap[cached.chosenN]
+                    if (freshTargetId != null) {
+                        return dec.copy(targetElementId = freshTargetId)
+                    }
+                }
+                return dec
+            }
 
             val hasScrollableList = screen.elements.any { it.scrollable && it.visible }
             val effectiveUnsureLimit = if (hasScrollableList) maxScrollableUnsure else maxConsecutiveUnsure
 
             if (stepCount >= maxSteps || consecutiveUnsure >= effectiveUnsureLimit) {
                 val limitDecision = StepDecision.Say(limitHint, endsSession = true)
-                cache[sig] = limitDecision
+                cache[sig] = CachedDecision(limitDecision)
                 return limitDecision
             }
 
@@ -132,7 +146,8 @@ class PlannerSource(
                     synchronized(lock) {
                         if (inFlightSignature == sig) {
                             val mapped = mapStepOut(stepOut, ok.localMap, screen, payloadJson, effectiveUnsureLimit)
-                            cache[sig] = mapped
+                            val chosenN = if (mapped is StepDecision.Show) stepOut.n else null
+                            cache[sig] = CachedDecision(mapped, chosenN = chosenN)
                             inFlightSignature = null
                             lookingVisibleForSignature = null
                             shouldNotify = true

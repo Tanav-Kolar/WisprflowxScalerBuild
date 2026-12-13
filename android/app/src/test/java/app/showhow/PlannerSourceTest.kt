@@ -312,4 +312,49 @@ class PlannerSourceTest {
         assertEquals(StepDecision.Done, done)
         assertEquals(1, backend.calls) // Completed deterministically with zero extra LLM calls
     }
+
+    @Test
+    fun cacheHitReResolvesTargetElementIdWhenHiddenNodesShift() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(
+                action = "point",
+                n = 1,
+                hint = Hint("अटैच पर दबाएँ", "Tap Attach"),
+                expected = "Attachment sheet opens",
+                confidence = 0.95,
+            )
+        }
+        val source = PlannerSource(
+            goal = "Send a photo on WhatsApp",
+            resilient = Resilient({ listOf(backend) }),
+            scope = this,
+            onDecisionReady = {},
+            refusalHint = refusalHint,
+        )
+        val session = SessionState("p")
+        val attachNode = UiElement(
+            id = 5,
+            parentId = null,
+            className = "android.widget.ImageButton",
+            viewId = "com.whatsapp:id/input_attach_button",
+            text = null,
+            desc = "Attach",
+            clickable = true,
+            scrollable = false,
+            password = false,
+            visible = true,
+            bounds = Rect4(700, 2100, 800, 2200),
+        )
+        val snap1 = ScreenSnapshot("com.whatsapp", listOf(attachNode), 1_000L)
+        source.next(session, snap1)
+        advanceUntilIdle()
+        val first = source.next(session, snap1) as StepDecision.Show
+        assertEquals(5, first.targetElementId)
+
+        // Keyboard closes -> hidden nodes change -> Attach now has id = 19, same sanitized payload
+        val snap2 = ScreenSnapshot("com.whatsapp", listOf(attachNode.copy(id = 19)), 2_000L)
+        val second = source.next(session, snap2) as StepDecision.Show
+        assertEquals(19, second.targetElementId)
+        assertEquals(1, backend.calls) // Still served from cache, no extra LLM call
+    }
 }
