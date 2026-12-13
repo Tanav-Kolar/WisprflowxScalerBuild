@@ -16,6 +16,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.showhow.model.ModelRegistry
+import app.showhow.practice.PracticeBridge
+import app.showhow.practice.PracticeCopy
+import app.showhow.practice.PracticeGuard
+import app.showhow.practice.PracticePayActivity
+import app.showhow.practice.RelationWord
+import app.showhow.practice.WrongTapFormatter
 import app.showhow.sanitizer.SanitizeResult
 import app.showhow.sanitizer.Sanitizer
 import app.showhow.sanitizer.SendLog
@@ -24,6 +30,7 @@ import app.showhow.voice.CallMicLoop
 import app.showhow.voice.ConsentReply
 import app.showhow.voice.MidSessionCommand
 import app.showhow.voice.PcmAudio
+import app.showhow.voice.PracticeCommand
 import app.showhow.voice.SarvamBulbulSpeaker
 import app.showhow.voice.SpeakDeduper
 import app.showhow.voice.SttResult
@@ -62,10 +69,6 @@ class ShowhowService : AccessibilityService() {
 
         /** Live call companion mode (in-memory only, defaults ON when mic permission is granted). */
         var liveCallMode by mutableStateOf(true)
-
-        /** True when the user muted the live-call mic for the current session. */
-        var isMicMuted by mutableStateOf(false)
-            private set
 
         /** False if Android TTS reports no Hindi voice installed (MainActivity shows install note). */
         var hindiTtsAvailable by mutableStateOf(true)
@@ -114,6 +117,45 @@ class ShowhowService : AccessibilityService() {
             instance?.endSession()
         }
 
+        fun startPracticeSendSession(soloMode: Boolean) {
+            instance?.beginPracticeSendSession(soloMode)
+        }
+
+        fun refreshCurrentScreen() {
+            instance?.scheduleSettle(60L)
+        }
+
+        fun stopPracticeSession() {
+            val svc = instance ?: return
+            if (svc.isPracticeSession) {
+                svc.endSession()
+            }
+        }
+
+        fun onPracticeSendCompleted(isSolo: Boolean) {
+            instance?.handlePracticeSendCompleted(isSolo)
+        }
+
+        fun onPracticeScamShown() {
+            instance?.handlePracticeScamShown()
+        }
+
+        fun onPracticeScamTrapped() {
+            instance?.handlePracticeScamTrapped()
+        }
+
+        fun onPracticeScamDeclined() {
+            instance?.handlePracticeScamDeclined()
+        }
+
+        fun onPracticePinWrong() {
+            instance?.handlePracticePinWrong()
+        }
+
+        fun onPracticeRecapShown(mode: PracticeOfferMode, relationWord: RelationWord?) {
+            instance?.handlePracticeRecapShown(mode, relationWord)
+        }
+
         fun speakNow(hint: Hint, onDone: (() -> Unit)? = null) {
             val svc = instance
             if (svc != null && speakHints) {
@@ -129,10 +171,6 @@ class ShowhowService : AccessibilityService() {
 
         fun repeatLastHint() {
             instance?.repeatCurrentHint()
-        }
-
-        fun toggleMicMute() {
-            instance?.onToggleMute()
         }
 
         fun pauseCallMicForSheet(paused: Boolean) {
@@ -164,13 +202,32 @@ class ShowhowService : AccessibilityService() {
     private val speakDeduper = SpeakDeduper()
     private var lastSpokenHint: Hint? = null
     private var callMicLoop: CallMicLoop? = null
+    private enum class PracticePrompt {
+        NONE,
+        OFFER_SOLO,
+        OFFER_SCAM,
+        SCAM_DECISION,
+        RECAP_CLOSING,
+    }
+
     private var pausedForBlocked = false
     private var pausedForSheet = false
     private var handlingCallUtterance = false
     private var pendingSuggestedGoal: String? = null
+    private var pendingMidSessionOffer: RouteResult.OfferPractice? = null
     private var cachedFlows: List<Flow> = emptyList()
 
+    private var isPracticeSession = false
+    private var isPracticeSoloMode = false
+    private var practiceSoloAssisted = false
+    private var practiceGuidedAssisted = false
+    private var practicePrompt = PracticePrompt.NONE
+    private var currentStepShow: StepDecision.Show? = null
+    private val spokenNoMatchSteps = mutableSetOf<String>()
+    private var lastWrongTapAtMs = 0L
+
     private val settleRunnable = Runnable { onScreenSettled() }
+    private val soloHesitationRunnable = Runnable { onSoloHesitationTimeout() }
 
     override fun onServiceConnected() {
         instance = this
@@ -179,12 +236,7 @@ class ShowhowService : AccessibilityService() {
         cachedFlows = FlowAssets.loadAll(this)
         tts = SarvamBulbulSpeaker(AndroidTts(this))
         hindiTtsAvailable = tts?.hindiVoiceAvailable ?: true
-        overlay = Overlay(
-            context = this,
-            onStopClicked = { endSession() },
-            onRepeatClicked = { repeatCurrentHint() },
-            onMuteToggled = { onToggleMute() },
-        )
+        overlay = Overlay(context = this)
         accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
     }
 
@@ -200,8 +252,12 @@ class ShowhowService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        // Ignore events emitted by Showhow's own overlays or closing sheet (CHG-002).
-        if (event.packageName?.toString() == packageName) return
+        // Ignore events emitted by Showhow's own overlays/sheets, EXCEPT PracticePayActivity (DEC-013 refinement).
+        if (event.packageName?.toString() == packageName &&
+            !PracticeGuard.shouldProcessSelfPackageEvent(PracticePayActivity.isForeground)
+        ) {
+            return
+        }
 
         if (BuildConfig.DEBUG && dumpTree) {
             when (event.eventType) {
@@ -223,7 +279,14 @@ class ShowhowService : AccessibilityService() {
                     val decision = activeEngine.onInteraction(interaction)
                     if (decision is StepDecision.Done) {
                         logDecision(decision, activeEngine.lastSnapshot)
-                        completeSessionWithVoice()
+                        if (isPracticeSession) {
+                            cancelSoloHesitation()
+                            overlay?.hideGuide()
+                        } else {
+                            completeSessionWithVoice()
+                        }
+                    } else if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                        handlePossibleWrongTap(interaction, activeEngine.lastSnapshot)
                     }
                 }
             }
@@ -280,7 +343,6 @@ class ShowhowService : AccessibilityService() {
         isSessionActive = true
         ActionLog.start(title = flow.title.textFor(Prefs.currentLang), mode = ActionMode.OFFLINE_FLOW)
         startCallMicIfAllowed()
-        updateCallBar()
         // Wait briefly for ListenSheetActivity.finish() to return focus to the app underneath.
         scheduleSettle(START_DELAY_MS)
     }
@@ -318,7 +380,6 @@ class ShowhowService : AccessibilityService() {
         speakDeduper.reset()
         lastSpokenHint = null
         startCallMicIfAllowed()
-        updateCallBar()
         scheduleSettle(START_DELAY_MS)
     }
 
@@ -335,7 +396,6 @@ class ShowhowService : AccessibilityService() {
         val loc = Prefs.localizedContext(this)
         val doneText = loc.getString(R.string.overlay_complete)
         val doneHint = Hint(hi = doneText, en = doneText)
-        overlay?.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
         overlay?.showDoneAndAutoHide()
         speakIfChanged("done", doneHint)
     }
@@ -349,6 +409,7 @@ class ShowhowService : AccessibilityService() {
 
     private fun endSession() {
         mainHandler.removeCallbacks(settleRunnable)
+        cancelSoloHesitation()
         cancelIdleNudge()
         stopCallMic()
         tts?.stop()
@@ -356,7 +417,13 @@ class ShowhowService : AccessibilityService() {
         lastSpokenHint = null
         pendingSuggestedGoal = null
         pausedForBlocked = false
-        isMicMuted = false
+        isPracticeSession = false
+        isPracticeSoloMode = false
+        practiceSoloAssisted = false
+        practiceGuidedAssisted = false
+        practicePrompt = PracticePrompt.NONE
+        currentStepShow = null
+        spokenNoMatchSteps.clear()
         activePlanner?.cancel()
         activePlanner = null
         engine?.stop()
@@ -366,26 +433,169 @@ class ShowhowService : AccessibilityService() {
         overlay?.hideAll()
     }
 
+    private fun beginPracticeSendSession(soloMode: Boolean) {
+        val sendFlow = FlowAssets.loadPracticeFlow(this, "practice-send-money") ?: return
+        endSession()
+        SendLog.resetSessionDedupe()
+        speakDeduper.reset()
+        lastSpokenHint = null
+        isPracticeSession = true
+        isPracticeSoloMode = soloMode
+        practiceSoloAssisted = false
+        practiceGuidedAssisted = false
+        practicePrompt = PracticePrompt.NONE
+        currentStepShow = null
+        spokenNoMatchSteps.clear()
+        engine = StepEngine(flowId = sendFlow.id, source = JsonFlowSource(sendFlow, homePackage = null))
+        isSessionActive = true
+        ActionLog.start(title = sendFlow.title.textFor(Prefs.currentLang), mode = ActionMode.OFFLINE_FLOW)
+        startCallMicIfAllowed()
+        scheduleSettle(START_DELAY_MS)
+    }
+
+    private fun handlePracticeSendCompleted(isSolo: Boolean) {
+        if (!isPracticeSession) return
+        cancelSoloHesitation()
+        cancelIdleNudge()
+        currentStepShow = null
+        engine?.stop()
+        engine = null
+        overlay?.hideGuide()
+        if (isSolo) {
+            val stateBucket = if (practiceSoloAssisted) {
+                Prefs.LessonState.GUIDED
+            } else {
+                Prefs.LessonState.UNASSISTED
+            }
+            Prefs.setPracticeState(this, "practice-send-money", stateBucket)
+            practicePrompt = PracticePrompt.OFFER_SCAM
+            val hint = if (practiceSoloAssisted) {
+                PracticeCopy.guidedOfferScamHint
+            } else {
+                PracticeCopy.soloSuccessOfferScamHint
+            }
+            overlay?.showSay(hint, autoHide = false)
+            speakDirect(hint)
+        } else {
+            val stateBucket = if (practiceGuidedAssisted) {
+                Prefs.LessonState.GUIDED
+            } else {
+                Prefs.LessonState.GUIDED
+            }
+            Prefs.setPracticeState(this, "practice-send-money", stateBucket)
+            practicePrompt = PracticePrompt.OFFER_SOLO
+            overlay?.showSay(PracticeCopy.soloOfferHint, autoHide = false)
+            speakDirect(PracticeCopy.soloOfferHint)
+        }
+    }
+
+    private fun handlePracticeScamShown() {
+        if (!isPracticeSession) {
+            isPracticeSession = true
+            isSessionActive = true
+            startCallMicIfAllowed()
+        }
+        cancelSoloHesitation()
+        cancelIdleNudge()
+        isPracticeSoloMode = false
+        currentStepShow = null
+        engine?.stop()
+        engine = null
+        practicePrompt = PracticePrompt.SCAM_DECISION
+        // Unspoiled scam drill: NO ring initially; speak neutral question and wait for voice or tap.
+        overlay?.showSay(PracticeCopy.scamAskHint, autoHide = false)
+        speakDirect(PracticeCopy.scamAskHint)
+    }
+
+    private fun handlePracticeScamTrapped() {
+        if (!isPracticeSession) return
+        practicePrompt = PracticePrompt.NONE
+        val scamFlow = FlowAssets.loadPracticeFlow(this, "practice-scam-collect")
+        if (scamFlow != null) {
+            speakDeduper.reset()
+            engine = StepEngine(flowId = scamFlow.id, source = JsonFlowSource(scamFlow, homePackage = null))
+            // Schedule settle so the ring immediately guides the elder's finger to Decline.
+            scheduleSettle(60L)
+        } else {
+            overlay?.showSay(PracticeCopy.scamTrapHint, autoHide = false)
+            speakDirect(PracticeCopy.scamTrapHint)
+        }
+    }
+
+    private fun handlePracticeScamDeclined() {
+        if (!isPracticeSession) return
+        cancelSoloHesitation()
+        cancelIdleNudge()
+        practicePrompt = PracticePrompt.NONE
+        currentStepShow = null
+        engine?.stop()
+        engine = null
+        overlay?.hideGuide()
+        overlay?.showSay(PracticeCopy.scamDeclinedHint, autoHide = false)
+        speakDirect(PracticeCopy.scamDeclinedHint)
+    }
+
+    private fun handlePracticePinWrong() {
+        if (!isPracticeSession) return
+        practiceGuidedAssisted = true
+        if (isPracticeSoloMode) practiceSoloAssisted = true
+        lastWrongTapAtMs = System.currentTimeMillis()
+        overlay?.showMessage(PracticeCopy.pinWrongDigitHint, preserveRing = !isPracticeSoloMode || practiceSoloAssisted)
+        speakDirect(PracticeCopy.pinWrongDigitHint)
+    }
+
+    private fun handlePracticeRecapShown(mode: PracticeOfferMode, relationWord: RelationWord?) {
+        if (!isPracticeSession) {
+            isPracticeSession = true
+            isSessionActive = true
+            startCallMicIfAllowed()
+        }
+        cancelSoloHesitation()
+        cancelIdleNudge()
+        currentStepShow = null
+        engine?.stop()
+        engine = null
+        overlay?.hideGuide()
+        practicePrompt = PracticePrompt.RECAP_CLOSING
+        val recapHint = PracticeCopy.recapSpokenHint(mode, relationWord)
+        speakDirect(recapHint)
+    }
+
+    private fun cancelSoloHesitation() {
+        mainHandler.removeCallbacks(soloHesitationRunnable)
+    }
+
+    private fun scheduleSoloHesitation() {
+        cancelSoloHesitation()
+        if (isPracticeSession && isPracticeSoloMode && !practiceSoloAssisted) {
+            mainHandler.postDelayed(soloHesitationRunnable, 6_000L)
+        }
+    }
+
+    private fun onSoloHesitationTimeout() {
+        if (!isPracticeSession || !isPracticeSoloMode || practiceSoloAssisted) return
+        practiceSoloAssisted = true
+        onScreenSettled()
+    }
+
     private fun hasMicPermission(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun startCallMicIfAllowed() {
         stopCallMic()
         pausedForBlocked = false
-        isMicMuted = false
         if (!liveCallMode || !hasMicPermission()) return
         val loop = CallMicLoop(
             isAssistantSpeaking = { tts?.isSpeaking == true },
             onBargeIn = {
                 mainHandler.post {
                     tts?.stop()
-                    updateCallBar()
                 }
             },
             onUtterance = { audio -> handleLiveCallUtterance(audio) },
         )
         callMicLoop = loop
-        loop.setPaused(pausedForSheet || pausedForBlocked || isMicMuted)
+        loop.setPaused(pausedForSheet || pausedForBlocked)
         loop.start()
     }
 
@@ -399,34 +609,15 @@ class ShowhowService : AccessibilityService() {
         syncCallMicPause()
     }
 
-    private fun onToggleMute() {
-        isMicMuted = !isMicMuted
-        syncCallMicPause()
-        updateCallBar()
-    }
-
     private fun syncCallMicPause() {
-        callMicLoop?.setPaused(pausedForSheet || pausedForBlocked || isMicMuted || handlingCallUtterance)
+        callMicLoop?.setPaused(pausedForSheet || pausedForBlocked || handlingCallUtterance)
     }
 
-    private fun updateCallBar() {
-        val ov = overlay ?: return
-        if (!isSessionActive) {
-            ov.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
-            return
-        }
-        val micCapable = liveCallMode && hasMicPermission()
-        val state = when {
-            pausedForBlocked -> CallBarState.PRIVATE_PAUSED
-            handlingCallUtterance -> CallBarState.THINKING
-            tts?.isSpeaking == true -> CallBarState.SPEAKING
-            !micCapable || isMicMuted -> CallBarState.MUTED
-            else -> CallBarState.LISTENING
-        }
-        ov.setCallBarState(state, showMuteButton = micCapable && !pausedForBlocked)
-    }
-
-    private fun speakDirect(hint: Hint, onDone: (() -> Unit)? = null) {
+    private fun speakDirect(
+        hint: Hint,
+        onDone: (() -> Unit)? = null,
+        speechRateOverride: Float? = null,
+    ) {
         val engineTts = tts
         hindiTtsAvailable = engineTts?.hindiVoiceAvailable ?: true
         if (!speakHints || engineTts == null) {
@@ -434,27 +625,23 @@ class ShowhowService : AccessibilityService() {
             return
         }
         lastSpokenHint = hint
-        engineTts.speak(hint) {
+        engineTts.speak(hint, speechRateOverride = speechRateOverride) {
             mainHandler.post {
-                updateCallBar()
                 onDone?.invoke()
             }
         }
-        updateCallBar()
     }
 
     private val idleNudgeRunnable = Runnable {
-        if (!isSessionActive || pausedForBlocked || handlingCallUtterance || !speakHints) return@Runnable
+        if (!isSessionActive || pausedForBlocked || handlingCallUtterance || !speakHints || practicePrompt != PracticePrompt.NONE) return@Runnable
         val engineTts = tts ?: return@Runnable
         val hint = lastSpokenHint ?: return@Runnable
         if (!engineTts.isSpeaking) {
             engineTts.speak(hint) {
                 mainHandler.post {
-                    updateCallBar()
                     scheduleIdleNudge(IDLE_NUDGE_REPEAT_MS)
                 }
             }
-            updateCallBar()
         } else {
             scheduleIdleNudge(IDLE_NUDGE_REPEAT_MS)
         }
@@ -481,13 +668,11 @@ class ShowhowService : AccessibilityService() {
         cancelIdleNudge()
         engineTts.speak(hint) {
             mainHandler.post {
-                updateCallBar()
                 if (shouldNudge) {
                     scheduleIdleNudge(IDLE_NUDGE_INITIAL_MS)
                 }
             }
         }
-        updateCallBar()
     }
 
     private fun repeatCurrentHint() {
@@ -503,7 +688,6 @@ class ShowhowService : AccessibilityService() {
         handlingCallUtterance = true
         mainHandler.post {
             syncCallMicPause()
-            updateCallBar()
         }
         serviceScope.launch(Dispatchers.IO) {
             val sttResult = try {
@@ -518,6 +702,37 @@ class ShowhowService : AccessibilityService() {
                     return@post
                 }
                 if (sttResult is SttResult.Ok) {
+                    if (isPracticeSession) {
+                        handlingCallUtterance = false
+                        handlePracticeVoice(sttResult.text)
+                        syncCallMicPause()
+                        return@post
+                    }
+                    val pendingOffer = pendingMidSessionOffer
+                    if (pendingOffer != null) {
+                        when (VoiceCommands.classifyPractice(sttResult.text, questionPending = true, scamDrillPending = false)) {
+                            PracticeCommand.YES -> {
+                                pendingMidSessionOffer = null
+                                handlingCallUtterance = false
+                                startActivity(
+                                    PracticePayActivity.intent(
+                                        this@ShowhowService,
+                                        mode = pendingOffer.mode,
+                                        relationWord = pendingOffer.relationWord,
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                                return@post
+                            }
+                            PracticeCommand.NO, PracticeCommand.STOP -> {
+                                pendingMidSessionOffer = null
+                                handlingCallUtterance = false
+                                speakDirect(PracticeCopy.offerDeclinedHint)
+                                syncCallMicPause()
+                                return@post
+                            }
+                            else -> pendingMidSessionOffer = null
+                        }
+                    }
                     val pendingGoal = pendingSuggestedGoal
                     if (pendingGoal != null) {
                         when (VoiceCommands.classifyConsent(sttResult.text)) {
@@ -531,7 +746,6 @@ class ShowhowService : AccessibilityService() {
                                 pendingSuggestedGoal = null
                                 handlingCallUtterance = false
                                 syncCallMicPause()
-                                updateCallBar()
                                 return@post
                             }
                             ConsentReply.OTHER -> {
@@ -553,7 +767,6 @@ class ShowhowService : AccessibilityService() {
                             if (cmd.text.isBlank()) {
                                 handlingCallUtterance = false
                                 syncCallMicPause()
-                                updateCallBar()
                             } else {
                                 routeMidSessionUtterance(cmd.text)
                             }
@@ -562,10 +775,152 @@ class ShowhowService : AccessibilityService() {
                 } else {
                     handlingCallUtterance = false
                     syncCallMicPause()
-                    updateCallBar()
                 }
             }
         }
+    }
+
+    private fun handlePracticeVoice(transcript: String) {
+        val cmd = VoiceCommands.classifyPractice(
+            rawText = transcript,
+            questionPending = practicePrompt != PracticePrompt.NONE,
+            scamDrillPending = practicePrompt == PracticePrompt.SCAM_DECISION,
+        )
+        when (cmd) {
+            PracticeCommand.STOP -> {
+                PracticeBridge.dispatch { onVoiceClosePractice() }
+                cancelSoloHesitation()
+                cancelIdleNudge()
+                stopCallMic()
+                engine?.stop()
+                engine = null
+                isPracticeSession = false
+                isSessionActive = false
+                overlay?.hideAll()
+                speakDirect(PracticeCopy.practiceStoppedHint)
+            }
+            PracticeCommand.RESTART -> {
+                spokenNoMatchSteps.clear()
+                PracticeBridge.dispatch { onVoiceRestartLesson() }
+            }
+            PracticeCommand.SLOWER -> {
+                practiceGuidedAssisted = true
+                if (isPracticeSoloMode && !practiceSoloAssisted) {
+                    practiceSoloAssisted = true
+                    cancelSoloHesitation()
+                    onScreenSettled()
+                }
+                val slowHint = currentStepShow?.hintSlow ?: lastSpokenHint ?: return
+                overlay?.pulseRingStrongly(slowHint)
+                speakDirect(slowHint, speechRateOverride = 0.75f)
+            }
+            PracticeCommand.REPEAT -> {
+                repeatCurrentHint()
+            }
+            PracticeCommand.YES -> when (practicePrompt) {
+                PracticePrompt.OFFER_SOLO -> {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceStartSoloRun() }
+                }
+                PracticePrompt.OFFER_SCAM -> {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceStartScamDrill() }
+                }
+                PracticePrompt.RECAP_CLOSING -> {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceRestartLesson() }
+                }
+                else -> Unit
+            }
+            PracticeCommand.NO -> when (practicePrompt) {
+                PracticePrompt.OFFER_SOLO -> {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceStartScamDrill() }
+                }
+                PracticePrompt.OFFER_SCAM -> {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceOpenRecap() }
+                }
+                PracticePrompt.RECAP_CLOSING -> {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceClosePractice() }
+                }
+                else -> Unit
+            }
+            PracticeCommand.SCAM_DECLINE -> {
+                if (practicePrompt == PracticePrompt.SCAM_DECISION) {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceDeclineScam() }
+                }
+            }
+            PracticeCommand.SCAM_FALL -> {
+                if (practicePrompt == PracticePrompt.SCAM_DECISION) {
+                    practicePrompt = PracticePrompt.NONE
+                    PracticeBridge.dispatch { onVoiceFallForScamTrap() }
+                }
+            }
+            PracticeCommand.NONE -> {
+                if (practicePrompt == PracticePrompt.SCAM_DECISION) {
+                    val key = "scam_reprompt"
+                    if (spokenNoMatchSteps.add(key)) {
+                        overlay?.showSay(PracticeCopy.scamRepromptHint, autoHide = false)
+                        speakDirect(PracticeCopy.scamRepromptHint)
+                    } else {
+                        practicePrompt = PracticePrompt.NONE
+                    }
+                } else {
+                    val stepKey = currentStepShow?.stepId ?: practicePrompt.name
+                    if (spokenNoMatchSteps.add(stepKey)) {
+                        speakDirect(PracticeCopy.practiceNoMatchHint)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handlePossibleWrongTap(interaction: UiInteraction, snapshot: ScreenSnapshot?) {
+        if (!isPracticeSession || snapshot == null) return
+        val show = currentStepShow ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastWrongTapAtMs < 900L) return
+
+        val clickedViewId = interaction.viewId
+        val targetEl = snapshot.elementById(show.targetElementId)
+        val clickedTarget = (targetEl?.viewId != null && targetEl.viewId == clickedViewId) ||
+            (targetEl != null && !interaction.bounds.isEmpty && targetEl.bounds.contains(interaction.bounds))
+        if (clickedTarget) return
+
+        // On Amount screen, tapping any digit or backspace is valid flexible amount entry.
+        val isAmountScreen = snapshot.elements.any { it.viewId == "app.showhow:id/practice_amount_root" }
+        if (isAmountScreen && clickedViewId != null && clickedViewId.startsWith("app.showhow:id/key_")) {
+            return
+        }
+        // On PIN screen, PracticePayActivity handles wrong PIN digits directly with its own calm shake + voice.
+        val isPinScreen = snapshot.elements.any { it.viewId == "app.showhow:id/practice_pin_root" }
+        if (isPinScreen && clickedViewId != null && clickedViewId.startsWith("app.showhow:id/key_")) {
+            return
+        }
+        // On Scam screen before trapping, tapping the trap has its own dedicated handler.
+        if (clickedViewId == "app.showhow:id/btn_request_trap") return
+
+        lastWrongTapAtMs = now
+        practiceGuidedAssisted = true
+        if (isPracticeSoloMode) {
+            practiceSoloAssisted = true
+            cancelSoloHesitation()
+        }
+        val tappedLabel = interaction.text ?: interaction.desc
+        val wrongHint = WrongTapFormatter.format(
+            isPracticePackage = (snapshot.packageName == packageName),
+            tappedLabel = tappedLabel,
+            stepWrongTapHint = show.wrongTapHint,
+        )
+        if (targetEl != null && isMeaningfullyVisible(targetEl.bounds)) {
+            overlay?.showRingAndHint(targetEl.bounds, wrongHint)
+        } else {
+            overlay?.showMessage(wrongHint, preserveRing = true)
+        }
+        speakDirect(wrongHint)
     }
 
     private fun routeMidSessionUtterance(text: String) {
@@ -594,6 +949,11 @@ class ShowhowService : AccessibilityService() {
                     overlay?.showSay(result.reply, autoHide = false)
                     speakDirect(result.reply)
                 }
+                is RouteResult.OfferPractice -> {
+                    pendingMidSessionOffer = result
+                    overlay?.showSay(result.offerHint, autoHide = false)
+                    speakDirect(result.offerHint)
+                }
                 is RouteResult.Refuse -> {
                     overlay?.showSay(result.hint, autoHide = false)
                     speakDirect(result.hint)
@@ -603,7 +963,6 @@ class ShowhowService : AccessibilityService() {
                 }
             }
             syncCallMicPause()
-            updateCallBar()
         }
     }
 
@@ -614,17 +973,21 @@ class ShowhowService : AccessibilityService() {
 
     private fun onScreenSettled() {
         val snapshot = SnapshotCapture.capture(rootInActiveWindow) ?: return
-        // Never snapshot Showhow's own window (CHG-002).
-        if (snapshot.packageName == packageName) return
+        // Never snapshot Showhow's own window except PracticePayActivity (DEC-013 refinement).
+        if (snapshot.packageName == packageName &&
+            !PracticeGuard.shouldProcessSelfPackageSnapshot(PracticePayActivity.isForeground, snapshot)
+        ) {
+            return
+        }
 
-        if (BuildConfig.DEBUG && recordTask) {
+        if (BuildConfig.DEBUG && recordTask && snapshot.packageName != packageName) {
             CaptureLog.recordScreen(snapshot)
         }
 
-        val debugLogOn = BuildConfig.DEBUG && logSanitized
+        val debugLogOn = BuildConfig.DEBUG && logSanitized && snapshot.packageName != packageName
         val activeEngine = engine?.takeIf { it.isActive }
 
-        if (debugLogOn || activeEngine != null) {
+        if (snapshot.packageName != packageName && (debugLogOn || activeEngine != null)) {
             val audited = Sanitizer.sanitizeWithAudit(snapshot)
             if (debugLogOn) {
                 when (val res = audited.result) {
@@ -677,11 +1040,18 @@ class ShowhowService : AccessibilityService() {
         if (pausedForBlocked != isBlocked) {
             pausedForBlocked = isBlocked
             syncCallMicPause()
-            updateCallBar()
         }
 
+        currentStepShow = decision as? StepDecision.Show
         when (decision) {
             is StepDecision.Show -> {
+                if (isPracticeSession && isPracticeSoloMode && !practiceSoloAssisted) {
+                    // Solo Confidence Run: keep ring hidden and arm 6s hesitation safety net.
+                    ov.hideGuide()
+                    scheduleSoloHesitation()
+                    return
+                }
+                cancelSoloHesitation()
                 val target = snapshot.elementById(decision.targetElementId)
                 if (target != null && isMeaningfullyVisible(target.bounds)) {
                     ov.showRingAndHint(target.bounds, decision.hint)
@@ -730,7 +1100,6 @@ class ShowhowService : AccessibilityService() {
                     engine = null
                     isSessionActive = false
                     ActionLog.finish(ActionOutcome.ENDED_EARLY)
-                    ov.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
                 }
                 ov.showSay(decision.hint, autoHide = decision.endsSession)
                 speakIfChanged("say:${decision.endsSession}", decision.hint)
@@ -757,7 +1126,12 @@ class ShowhowService : AccessibilityService() {
             }
 
             is StepDecision.Done -> {
-                completeSessionWithVoice()
+                if (isPracticeSession) {
+                    cancelSoloHesitation()
+                    ov.hideGuide()
+                } else {
+                    completeSessionWithVoice()
+                }
             }
         }
     }
@@ -818,15 +1192,30 @@ class ShowhowService : AccessibilityService() {
     /**
      * Rejects sliver elements barely peeking behind the status bar or 3-button navigation bar (CHG-009),
      * so Showhow prompts the user to scroll down instead of ringing an untappable edge strip.
+     *
+     * Uses real WindowInsets on API 30+ (avoiding double-subtracting the nav bar from
+     * displayMetrics.heightPixels, which hid bottom-bar buttons like WhatsApp's Attach icon).
      */
     private fun isMeaningfullyVisible(bounds: Rect4): Boolean {
         if (bounds.isEmpty) return false
         val dm = resources.displayMetrics
-        val minTappablePx = (48f * dm.density).toInt()
-        val navBarReservePx = (56f * dm.density).toInt()
-        val statusBarReservePx = (24f * dm.density).toInt()
-        val usableTop = statusBarReservePx
-        val usableBottom = (dm.heightPixels - navBarReservePx).coerceAtLeast(usableTop + minTappablePx)
+        val minTappablePx = (24f * dm.density).toInt()
+        val (usableTop, usableBottom) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = getSystemService(android.view.WindowManager::class.java)
+            val metrics = wm?.currentWindowMetrics
+            if (metrics != null) {
+                val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.statusBars() or
+                        android.view.WindowInsets.Type.navigationBars(),
+                )
+                val fullHeight = metrics.bounds.height()
+                insets.top to (fullHeight - insets.bottom).coerceAtLeast(insets.top + minTappablePx)
+            } else {
+                (24f * dm.density).toInt() to dm.heightPixels
+            }
+        } else {
+            (24f * dm.density).toInt() to dm.heightPixels
+        }
         val visibleTop = bounds.top.coerceAtLeast(usableTop)
         val visibleBottom = bounds.bottom.coerceAtMost(usableBottom)
         return (visibleBottom - visibleTop) >= minTappablePx
