@@ -1222,8 +1222,8 @@ class ShowhowService : AccessibilityService() {
     }
 
     /**
-     * Prefers the topmost TYPE_APPLICATION window for the active app (e.g. WhatsApp's floating
-     * Attach popup or bottom sheet), falling back to [rootInActiveWindow].
+     * Prefers the topmost TYPE_APPLICATION window on screen (e.g. WhatsApp's floating
+     * Attach popup OR Android's cross-package Photo Picker bottom sheet), falling back to [rootInActiveWindow].
      */
     private fun activeAppRootNode(): android.view.accessibility.AccessibilityNodeInfo? {
         val active = rootInActiveWindow
@@ -1240,7 +1240,7 @@ class ShowhowService : AccessibilityService() {
             .filter { w ->
                 val root = w.root ?: return@filter false
                 val pkg = root.packageName?.toString()
-                pkg != null && pkg != packageName && (activePkg == null || activePkg == packageName || pkg == activePkg)
+                pkg != null && pkg != packageName && root.childCount > 0
             }
             .maxByOrNull { it.layer }
         return topAppWindow?.root ?: active
