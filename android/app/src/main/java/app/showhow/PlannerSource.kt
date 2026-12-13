@@ -60,6 +60,7 @@ class PlannerSource(
 
     // Deterministic handoff across Android's sandboxed Photo Picker (which hides its UI from
     // AccessibilityService while leaving WhatsApp's Attach button visible underneath).
+    private var lastShownWasGallery = false
     private var awaitingMediaSelection = false
     private var awaitingSendTap = false
 
@@ -83,6 +84,20 @@ class PlannerSource(
                 clearActiveSliderLocked()
                 cancel()
                 return StepDecision.Done
+            }
+
+            // If we just pointed at WhatsApp's Gallery button and the Attach sheet has now closed,
+            // enter awaitingMediaSelection even if WhatsApp didn't emit a labelled TYPE_VIEW_CLICKED.
+            if (lastShownWasGallery && !hasGalleryButton(screen)) {
+                lastShownWasGallery = false
+                if (screen.packageName == "com.whatsapp" ||
+                    "media" in screen.packageName.lowercase() ||
+                    "gallery" in screen.packageName.lowercase() ||
+                    "photos" in screen.packageName.lowercase()
+                ) {
+                    awaitingMediaSelection = true
+                    awaitingSendTap = false
+                }
             }
 
             // Deterministic WhatsApp Gallery -> Pick Photo -> Send handoff:
@@ -242,6 +257,15 @@ class PlannerSource(
         }
     }
 
+    private fun hasGalleryButton(screen: ScreenSnapshot): Boolean =
+        screen.elements.any { el ->
+            el.visible && (
+                el.viewId == "com.whatsapp:id/pickfiletype_gallery_holder" ||
+                    el.desc?.trim().equals("Gallery", ignoreCase = true) ||
+                    el.text?.trim().equals("Gallery", ignoreCase = true)
+                )
+        }
+
     private fun findVisibleSendButton(screen: ScreenSnapshot): UiElement? =
         screen.elements.firstOrNull { el ->
             el.visible && el.clickable && (
@@ -313,6 +337,11 @@ class PlannerSource(
                     } else {
                         clearActiveSliderLocked()
                     }
+                    lastShownWasGallery = screen.packageName == "com.whatsapp" && targetEl != null && (
+                        targetEl.viewId == "com.whatsapp:id/pickfiletype_gallery_holder" ||
+                            targetEl.desc?.trim().equals("Gallery", ignoreCase = true) ||
+                            targetEl.text?.trim().equals("Gallery", ignoreCase = true)
+                        )
                     val isRepeatHint = lastShownHintEn != null && lastShownHintEn.equals(out.hint.en, ignoreCase = true)
                     val nextNum = if (isRepeatHint) stepCount.coerceAtLeast(1) else stepCount + 1
                     if (!isRepeatHint) {
