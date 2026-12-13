@@ -972,7 +972,7 @@ class ShowhowService : AccessibilityService() {
     }
 
     private fun onScreenSettled() {
-        val snapshot = SnapshotCapture.capture(rootInActiveWindow) ?: return
+        val snapshot = SnapshotCapture.capture(activeAppRootNode()) ?: return
         // Never snapshot Showhow's own window except PracticePayActivity (DEC-013 refinement).
         if (snapshot.packageName == packageName &&
             !PracticeGuard.shouldProcessSelfPackageSnapshot(PracticePayActivity.isForeground, snapshot)
@@ -1219,6 +1219,31 @@ class ShowhowService : AccessibilityService() {
         val visibleTop = bounds.top.coerceAtLeast(usableTop)
         val visibleBottom = bounds.bottom.coerceAtMost(usableBottom)
         return (visibleBottom - visibleTop) >= minTappablePx
+    }
+
+    /**
+     * Prefers the topmost TYPE_APPLICATION window for the active app (e.g. WhatsApp's floating
+     * Attach popup or bottom sheet), falling back to [rootInActiveWindow].
+     */
+    private fun activeAppRootNode(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        val activePkg = active?.packageName?.toString()
+        if (activePkg == packageName) return active
+        val allWindows = try {
+            windows
+        } catch (_: Exception) {
+            return active
+        }
+        val topAppWindow = allWindows
+            .asSequence()
+            .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            .filter { w ->
+                val root = w.root ?: return@filter false
+                val pkg = root.packageName?.toString()
+                pkg != null && pkg != packageName && (activePkg == null || activePkg == packageName || pkg == activePkg)
+            }
+            .maxByOrNull { it.layer }
+        return topAppWindow?.root ?: active
     }
 
     /**

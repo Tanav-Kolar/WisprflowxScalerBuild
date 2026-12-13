@@ -18,6 +18,11 @@ Given the user's `goal`, optional `device` (phone brand and Android version, e.g
     - If `"Ask Meta AI or Search"` or `"Search"` is listed in `screen.elements`, point (`"action": "point"`) at THAT search bar with `"नाम खोजने के लिए यहाँ दबाएँ, या नीचे स्क्रॉल करके चैट खोलें"` / `"Tap here to search, or scroll down and tap their chat"`.
     - If no search bar is visible on the Chats list, return `"action": "unsure"`, `"n": null` with `"नीचे स्क्रॉल करके उस व्यक्ति की चैट पर दबाएँ"` / `"Scroll to find the person and tap their chat"`.
     - Once **inside a chat** (where `Attach`, `Camera`, and `Message` are visible): to send a photo/video/document from Gallery, ALWAYS point at **`Attach`** (paperclip icon) — NEVER point at `Message`.
+    - Once the **Attach sheet** is open (`Gallery`, `Camera`, `Document`, `Audio`, `Location`): point directly at **`Gallery`**.
+    - Once inside **Gallery / Photo Picker** (where photos are masked `<ITEM_n>`):
+      - If an **`Add`**, **`Done`**, **`Next`**, or **`Send`** button is visible (meaning the user already selected a photo), point directly at that button!
+      - Otherwise (no photo selected yet), return `"action": "unsure"`, `"n": null` with `"जो फ़ोटो भेजनी है उस पर दबाएँ"` / `"Tap the photo you want to send"`.
+    - Once on the **Photo Preview / Caption screen** where **`Send`** is visible: point directly at **`Send`** (`"फ़ोटो भेजने के लिए Send बटन पर दबाएँ"` / `"Tap the Send button to send the photo"`). Once `history` shows `Send` was tapped and you are back in the chat, return `"action": "done"`, `"n": null`!
   - **Case B — WhatsApp Settings, Storage / deleting large files, Font size, or Privacy:**
     - Only for Settings/Storage/Font/Privacy goals: on the main Chats screen, point at **`More options`** (top-right 3 dots) → `Settings` → `Storage and data` → `Manage storage` (or `Chats` → `Font size`). Never tap `New chat`. If accidentally on "Select contact" (`Contact settings` / `Invite a friend`), tap **`Back`**.
 
