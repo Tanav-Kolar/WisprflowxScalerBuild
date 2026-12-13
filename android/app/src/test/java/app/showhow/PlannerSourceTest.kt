@@ -258,4 +258,58 @@ class PlannerSourceTest {
             fakeNow += 400L
         }
     }
+
+    @Test
+    fun sliderProgressChangeCompletesPlannerSession() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(
+                action = "point",
+                n = 1,
+                hint = Hint("दाईं ओर खिसकाएँ", "Slide right to increase"),
+                expected = "Brightness increases",
+                confidence = 0.95,
+            )
+        }
+        val source = PlannerSource(
+            goal = "Increase brightness",
+            resilient = Resilient({ listOf(backend) }),
+            scope = this,
+            onDecisionReady = {},
+            refusalHint = refusalHint,
+        )
+        val session = SessionState("p")
+        val beforeSlide = ScreenSnapshot(
+            packageName = "com.android.systemui",
+            elements = listOf(
+                UiElement(
+                    id = 0,
+                    parentId = null,
+                    className = "android.widget.SeekBar",
+                    viewId = null,
+                    text = null,
+                    desc = "Display brightness",
+                    clickable = false,
+                    scrollable = false,
+                    password = false,
+                    visible = true,
+                    bounds = Rect4(40, 120, 1000, 220),
+                    rangePercent = 35,
+                ),
+            ),
+            takenAtMs = 1_000L,
+        )
+        source.next(session, beforeSlide)
+        advanceUntilIdle()
+        val first = source.next(session, beforeSlide)
+        assertTrue("Expected Show on slider, got $first", first is StepDecision.Show)
+
+        // User drags slider from 35% -> 80%
+        val afterSlide = beforeSlide.copy(
+            elements = listOf(beforeSlide.elements[0].copy(rangePercent = 80)),
+            takenAtMs = 2_000L,
+        )
+        val done = source.next(session, afterSlide)
+        assertEquals(StepDecision.Done, done)
+        assertEquals(1, backend.calls) // Completed deterministically with zero extra LLM calls
+    }
 }

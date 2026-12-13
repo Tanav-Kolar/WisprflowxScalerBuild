@@ -36,6 +36,7 @@ data class UiElement(
     val canScrollForward: Boolean = false,
     val canScrollBackward: Boolean = false,
     val checked: Boolean? = null,
+    val rangePercent: Int? = null,
 )
 
 /**

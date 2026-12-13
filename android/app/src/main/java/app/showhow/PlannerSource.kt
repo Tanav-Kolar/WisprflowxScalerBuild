@@ -26,6 +26,9 @@ class PlannerSource(
     private val scope: CoroutineScope,
     private val onDecisionReady: () -> Unit,
     private val refusalHint: Hint,
+    private val lookingHint: Hint = LOOKING_HINT,
+    private val unsureHint: Hint = UNSURE_HINT,
+    private val limitHint: Hint = LIMIT_HINT,
     private val deviceInfo: String? = null,
     private val lookingDelayMs: Long = 600L,
     private val maxSteps: Int = MAX_STEPS,
@@ -45,6 +48,11 @@ class PlannerSource(
     private var consecutiveUnsure = 0
     private var lastUnsureAtMs = Long.MIN_VALUE
 
+    private var activeSliderPkg: String? = null
+    private var activeSliderBounds: Rect4? = null
+    private var activeSliderInitialPercent: Int? = null
+    private var activeSliderInitialText: String? = null
+
     private var inFlightSignature: String? = null
     private var inFlightJob: Job? = null
     private var lookingVisibleForSignature: String? = null
@@ -59,6 +67,14 @@ class PlannerSource(
         val payloadJson = Sanitizer.toJson(ok.payload)
 
         synchronized(lock) {
+            // If we were pointing at a slider and its value/label changed after the user dragged it,
+            // complete deterministically without extra model calls.
+            if (hasActiveSliderChanged(screen)) {
+                clearActiveSliderLocked()
+                cancel()
+                return StepDecision.Done
+            }
+
             // Advance stepCount and record changed_as_expected once the screen moves on from a shown step.
             val prevShown = lastShownPayloadJson
             if (prevShown != null && payloadJson != prevShown) {
@@ -77,7 +93,7 @@ class PlannerSource(
             val effectiveUnsureLimit = if (hasScrollableList) maxScrollableUnsure else maxConsecutiveUnsure
 
             if (stepCount >= maxSteps || consecutiveUnsure >= effectiveUnsureLimit) {
-                val limitDecision = StepDecision.Say(LIMIT_HINT, endsSession = true)
+                val limitDecision = StepDecision.Say(limitHint, endsSession = true)
                 cache[sig] = limitDecision
                 return limitDecision
             }
@@ -115,7 +131,7 @@ class PlannerSource(
                     var shouldNotify = false
                     synchronized(lock) {
                         if (inFlightSignature == sig) {
-                            val mapped = mapStepOut(stepOut, ok.localMap, payloadJson, effectiveUnsureLimit)
+                            val mapped = mapStepOut(stepOut, ok.localMap, screen, payloadJson, effectiveUnsureLimit)
                             cache[sig] = mapped
                             inFlightSignature = null
                             lookingVisibleForSignature = null
@@ -126,7 +142,7 @@ class PlannerSource(
                 }
             }
 
-            val hint = if (lookingVisibleForSignature == sig) LOOKING_HINT else null
+            val hint = if (lookingVisibleForSignature == sig) lookingHint else null
             return StepDecision.NotFound(
                 stepId = "planner-looking",
                 hint = hint,
@@ -136,9 +152,52 @@ class PlannerSource(
         }
     }
 
+    override fun onInteraction(session: SessionState, screen: ScreenSnapshot, interaction: UiInteraction): StepDecision? {
+        synchronized(lock) {
+            val sliderBounds = activeSliderBounds ?: return null
+            val simple = interaction.className.substringAfterLast('.').lowercase()
+            val isSliderInteraction = "seekbar" in simple || "slider" in simple ||
+                (!interaction.bounds.isEmpty && sliderBounds.contains(interaction.bounds))
+            if (isSliderInteraction) {
+                clearActiveSliderLocked()
+                cancel()
+                return StepDecision.Done
+            }
+            return null
+        }
+    }
+
+    private fun hasActiveSliderChanged(screen: ScreenSnapshot): Boolean {
+        val bounds = activeSliderBounds ?: return false
+        if (screen.packageName != activeSliderPkg) {
+            clearActiveSliderLocked()
+            return false
+        }
+        val slider = screen.elements.firstOrNull { el ->
+            val simple = el.className.substringAfterLast('.').lowercase()
+            ("seekbar" in simple || "slider" in simple) && el.bounds == bounds
+        } ?: return false
+        val initPct = activeSliderInitialPercent
+        val curPct = slider.rangePercent
+        if (initPct != null && curPct != null && kotlin.math.abs(curPct - initPct) >= 3) {
+            return true
+        }
+        val curText = "${slider.text.orEmpty()}|${slider.desc.orEmpty()}"
+        val initText = activeSliderInitialText
+        return initText != null && curText != initText
+    }
+
+    private fun clearActiveSliderLocked() {
+        activeSliderPkg = null
+        activeSliderBounds = null
+        activeSliderInitialPercent = null
+        activeSliderInitialText = null
+    }
+
     private fun mapStepOut(
         out: StepOut,
         localMap: Map<Int, Int>,
+        screen: ScreenSnapshot,
         payloadJson: String,
         effectiveUnsureLimit: Int,
     ): StepDecision {
@@ -150,6 +209,16 @@ class PlannerSource(
                     recordUnsure(limit = maxConsecutiveUnsure)
                 } else {
                     consecutiveUnsure = 0
+                    val targetEl = screen.elementById(targetId)
+                    val simple = targetEl?.className?.substringAfterLast('.')?.lowercase().orEmpty()
+                    if (targetEl != null && ("seekbar" in simple || "slider" in simple)) {
+                        activeSliderPkg = screen.packageName
+                        activeSliderBounds = targetEl.bounds
+                        activeSliderInitialPercent = targetEl.rangePercent
+                        activeSliderInitialText = "${targetEl.text.orEmpty()}|${targetEl.desc.orEmpty()}"
+                    } else {
+                        clearActiveSliderLocked()
+                    }
                     val isRepeatHint = lastShownHintEn != null && lastShownHintEn.equals(out.hint.en, ignoreCase = true)
                     val nextNum = if (isRepeatHint) stepCount.coerceAtLeast(1) else stepCount + 1
                     if (!isRepeatHint) {
@@ -179,7 +248,8 @@ class PlannerSource(
         val hasCustomHint = customHint != null &&
             customHint.hi.isNotBlank() &&
             customHint.en.isNotBlank() &&
-            customHint != UNSURE_HINT
+            customHint != UNSURE_HINT &&
+            customHint != unsureHint
         val now = nowMs()
         // Rapid scroll/transition animations shouldn't burn through the unsure cap in 3 seconds
         // when the model is giving a valid gesture hint (e.g. "Slide down" / "Scroll down").
@@ -191,9 +261,9 @@ class PlannerSource(
             lastUnsureAtMs = now
         }
         return if (consecutiveUnsure >= limit) {
-            StepDecision.Say(LIMIT_HINT, endsSession = true)
+            StepDecision.Say(limitHint, endsSession = true)
         } else {
-            val chosenHint = if (hasCustomHint) customHint else UNSURE_HINT
+            val chosenHint = if (hasCustomHint) customHint else unsureHint
             StepDecision.NotFound(
                 stepId = "planner-unsure",
                 hint = chosenHint,

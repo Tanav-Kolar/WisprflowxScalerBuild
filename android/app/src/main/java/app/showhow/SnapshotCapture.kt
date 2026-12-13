@@ -37,6 +37,10 @@ object SnapshotCapture {
             val canBackward = scrollable && actions.any {
                 it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id
             }
+            val rangePercent = node.rangeInfo?.let { r ->
+                val span = r.max - r.min
+                if (span > 0f) (((r.current - r.min) / span) * 100f).toInt().coerceIn(0, 100) else null
+            }
             elements.add(
                 UiElement(
                     id = id,
@@ -53,6 +57,7 @@ object SnapshotCapture {
                     canScrollForward = canForward,
                     canScrollBackward = canBackward,
                     checked = if (node.isCheckable) node.isChecked else null,
+                    rangePercent = rangePercent,
                 ),
             )
             val childCount = node.childCount
