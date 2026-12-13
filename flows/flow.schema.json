@@ -57,7 +57,16 @@
       "required": ["hi", "en"],
       "properties": {
         "hi": { "type": "string", "minLength": 1 },
-        "en": { "type": "string", "minLength": 1 }
+        "en": { "type": "string", "minLength": 1 },
+        "ta": { "type": "string", "minLength": 1 },
+        "te": { "type": "string", "minLength": 1 },
+        "kn": { "type": "string", "minLength": 1 },
+        "ml": { "type": "string", "minLength": 1 },
+        "bn": { "type": "string", "minLength": 1 },
+        "mr": { "type": "string", "minLength": 1 },
+        "gu": { "type": "string", "minLength": 1 },
+        "pa": { "type": "string", "minLength": 1 },
+        "or": { "type": "string", "minLength": 1 }
       }
     },
     "matcher": {

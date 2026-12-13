@@ -8,6 +8,15 @@ import kotlinx.serialization.json.Json
 data class Hint(
     val hi: String,
     val en: String,
+    val ta: String? = null,
+    val te: String? = null,
+    val kn: String? = null,
+    val ml: String? = null,
+    val bn: String? = null,
+    val mr: String? = null,
+    val gu: String? = null,
+    val pa: String? = null,
+    val or: String? = null,
 )
 
 @Serializable

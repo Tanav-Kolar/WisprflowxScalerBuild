@@ -82,10 +82,14 @@ class Overlay(
     }
 
     fun showMessage(hi: String, en: String, preserveRing: Boolean = false) {
+        showMessage(Hint(hi = hi, en = en), preserveRing = preserveRing)
+    }
+
+    fun showMessage(hint: Hint, preserveRing: Boolean = false) {
         mainHandler.removeCallbacks(hideAfterDone)
         ensureGuideWindow()
         val bounds = if (preserveRing) guideView?.currentBounds() else null
-        guideView?.setState(targetBounds = bounds, text = Hint(hi = hi, en = en).textFor(Prefs.currentLang))
+        guideView?.setState(targetBounds = bounds, text = hint.textFor(Prefs.currentLang))
     }
 
     fun showSay(hint: Hint, autoHide: Boolean) {

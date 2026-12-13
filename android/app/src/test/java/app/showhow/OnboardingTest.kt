@@ -56,14 +56,32 @@ class OnboardingTest {
         assertEquals(AppLang.OD, AppLang.fromCode("od-IN"))
         assertEquals(AppLang.OD, AppLang.fromCode("or"))
 
-        val hint = Hint(hi = "यहाँ दबाइए", en = "Tap here")
+        val hint = Hint(hi = "यहाँ दबाइए", en = "Tap here", mr = "येथे दाबा")
         assertEquals("Tap here", hint.textFor(AppLang.EN))
         assertEquals("यहाँ दबाइए", hint.textFor(AppLang.HI))
+        assertEquals("येथे दाबा", hint.textFor(AppLang.MR))
+        // Unspecified regional language still falls back to Hindi
         assertEquals("यहाँ दबाइए", hint.textFor(AppLang.TA))
 
         // Blank fallback
         assertEquals("Tap here", Hint(hi = "", en = "Tap here").textFor(AppLang.HI))
         assertEquals("यहाँ दबाइए", Hint(hi = "यहाँ दबाइए", en = "").textFor(AppLang.EN))
+
+        // Bundled offline flow parses and has localized titles for all 11 languages
+        val flowFile = listOf(
+            File("../../flows/settings-text-size.json"),
+            File("../flows/settings-text-size.json"),
+            File("flows/settings-text-size.json"),
+        ).firstOrNull { it.isFile } ?: File("../../flows/settings-text-size.json")
+        assertTrue("Expected flow file at ${flowFile.absolutePath}", flowFile.isFile)
+        val flow = FlowParser.parse(flowFile.readText())
+        assertEquals("अक्षरे मोठी करा", flow.title.textFor(AppLang.MR))
+        for (lang in AppLang.entries) {
+            assertTrue("Blank title for $lang", flow.title.textFor(lang).isNotBlank())
+            if (lang != AppLang.HI) {
+                assertFalse("Title for $lang fell back to Hindi", flow.title.textFor(lang) == flow.title.hi)
+            }
+        }
     }
 
     @Test

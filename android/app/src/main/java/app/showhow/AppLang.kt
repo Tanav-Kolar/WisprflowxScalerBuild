@@ -50,6 +50,20 @@ enum class AppLang(
 
 /** Resolves a single-language hint line for [lang] (Spec 06). */
 fun Hint.textFor(lang: AppLang): String {
+    val localized = when (lang) {
+        AppLang.EN -> en
+        AppLang.HI -> hi
+        AppLang.TA -> ta
+        AppLang.TE -> te
+        AppLang.KN -> kn
+        AppLang.ML -> ml
+        AppLang.BN -> bn
+        AppLang.MR -> mr
+        AppLang.GU -> gu
+        AppLang.PA -> pa
+        AppLang.OD -> or
+    }
+    if (!localized.isNullOrBlank()) return localized
     return if (lang == AppLang.EN) {
         en.ifBlank { hi }
     } else {

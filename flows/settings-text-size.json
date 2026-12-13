@@ -3,7 +3,16 @@
   "version": 1,
   "title": {
     "hi": "अक्षर बड़े करें",
-    "en": "Make text bigger"
+    "en": "Make text bigger",
+    "mr": "अक्षरे मोठी करा",
+    "ta": "எழுத்துகளை பெரிதாக்கு",
+    "te": "అక్షరాలను పెద్దవి చేయండి",
+    "kn": "ಅಕ್ಷರಗಳನ್ನು ದೊಡ್ಡದಾಗಿಸಿ",
+    "ml": "അക്ഷരങ്ങൾ വലുതാക്കുക",
+    "bn": "অক্ষর বড় করুন",
+    "gu": "અક્ષરો મોટા કરો",
+    "pa": "ਅੱਖਰ ਵੱਡੇ ਕਰੋ",
+    "or": "ଅକ୍ଷର ବଡ଼ କରନ୍ତୁ"
   },
   "triggers": {
     "hi": ["अक्षर बड़े करो", "फ़ॉन्ट बड़ा करो"],
@@ -24,11 +33,29 @@
       },
       "hint": {
         "hi": "Settings ऐप खोलिए",
-        "en": "Open the Settings app"
+        "en": "Open the Settings app",
+        "mr": "Settings ॲप उघडा",
+        "ta": "Settings செயலியைத் திறக்கவும்",
+        "te": "Settings యాప్ తెరవండి",
+        "kn": "Settings ಆ್ಯಪ್ ತೆರೆಯಿರಿ",
+        "ml": "Settings ആപ്പ് തുറക്കുക",
+        "bn": "Settings অ্যাপ খুলুন",
+        "gu": "Settings ઍપ ખોલો",
+        "pa": "Settings ਐਪ ਖੋਲ੍ਹੋ",
+        "or": "Settings ଆପ୍ ଖୋଲନ୍ତୁ"
       },
       "notFoundHint": {
         "hi": "नीचे से उंगली ऊपर खिसकाइए और Settings खोलिए",
-        "en": "Slide your finger up from the bottom, then open Settings"
+        "en": "Slide your finger up from the bottom, then open Settings",
+        "mr": "खालून बोट वर सरकवा आणि Settings उघडा",
+        "ta": "கீழிருந்து விரலை மேலே நகர்த்தி, Settings திறக்கவும்",
+        "te": "కింది నుండి వేలిని పైకి జరపండి, తర్వాత Settings తెరవండి",
+        "kn": "ಕೆಳಗಿನಿಂದ ಬೆರಳನ್ನು ಮೇಲಕ್ಕೆ ಸರಿಸಿ, ನಂತರ Settings ತೆರೆಯಿರಿ",
+        "ml": "താഴെ നിന്ന് വിരൽ മുകളിലേക്ക് നീക്കി Settings തുറക്കുക",
+        "bn": "নিচ থেকে আঙুল ওপরে টানুন এবং Settings খুলুন",
+        "gu": "નીચેથી આંગળી ઉપર સરકાવો અને Settings ખોલો",
+        "pa": "ਹੇਠਾਂ ਤੋਂ ਉਂਗਲੀ ਉੱਪਰ ਖਿਸਕਾਓ ਅਤੇ Settings ਖੋਲ੍ਹੋ",
+        "or": "ତଳୁ ଆଙ୍ଗୁଠି ଉପରକୁ ଟାଣନ୍ତୁ ଏବଂ Settings ଖୋଲନ୍ତୁ"
       }
     },
     {
@@ -47,7 +74,16 @@
       },
       "hint": {
         "hi": "Display पर टैप कीजिए",
-        "en": "Tap Display"
+        "en": "Tap Display",
+        "mr": "Display वर टॅप करा",
+        "ta": "Display என்பதைத் தட்டவும்",
+        "te": "Display పై నొక్కండి",
+        "kn": "Display ಮೇಲೆ ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "Display ടാപ്പ് ചെയ്യുക",
+        "bn": "Display-তে ট্যাপ করুন",
+        "gu": "Display પર ટૅપ કરો",
+        "pa": "Display 'ਤੇ ਟੈਪ ਕਰੋ",
+        "or": "Display ଉପରେ ଟ୍ୟାପ୍ କରନ୍ତୁ"
       }
     },
     {
@@ -66,7 +102,16 @@
       },
       "hint": {
         "hi": "Display size and text / Font size खोलिए",
-        "en": "Tap Display size and text or Font size"
+        "en": "Tap Display size and text or Font size",
+        "mr": "Display size and text किंवा Font size वर टॅप करा",
+        "ta": "Display size and text அல்லது Font size தட்டவும்",
+        "te": "Display size and text లేదా Font size పై నొక్కండి",
+        "kn": "Display size and text ಅಥವಾ Font size ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "Display size and text അല്ലെങ്കിൽ Font size ടാപ്പ് ചെയ്യുക",
+        "bn": "Display size and text বা Font size ট্যাপ করুন",
+        "gu": "Display size and text અથવા Font size પર ટૅપ કરો",
+        "pa": "Display size and text ਜਾਂ Font size 'ਤੇ ਟੈਪ ਕਰੋ",
+        "or": "Display size and text କିମ୍ବା Font size ଟ୍ୟାପ୍ କରନ୍ତୁ"
       }
     },
     {
@@ -94,7 +139,16 @@
       },
       "hint": {
         "hi": "अक्षर बड़े करने के लिए + बटन दबाइए",
-        "en": "Tap the + button to make text bigger"
+        "en": "Tap the + button to make text bigger",
+        "mr": "अक्षरे मोठी करण्यासाठी + बटण दाबा",
+        "ta": "எழுத்துகளை பெரிதாக்க + பொத்தானைத் தட்டவும்",
+        "te": "అక్షరాలను పెద్దవి చేయడానికి + బటన్ నొక్కండి",
+        "kn": "ಅಕ್ಷರಗಳನ್ನು ದೊಡ್ಡದಾಗಿಸಲು + ಬಟನ್ ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "അക്ഷരങ്ങൾ വലുതാക്കാൻ + ബട്ടൺ അമർത്തുക",
+        "bn": "অক্ষর বড় করতে + বোতামে ট্যাপ করুন",
+        "gu": "અક્ષરો મોટા કરવા માટે + બટન દબાવો",
+        "pa": "ਅੱਖਰ ਵੱਡੇ ਕਰਨ ਲਈ + ਬਟਨ ਦਬਾਓ",
+        "or": "ଅକ୍ଷର ବଡ଼ କରିବାକୁ + ବଟନ୍ ଦବାନ୍ତୁ"
       },
       "completeOn": "interaction"
     }
