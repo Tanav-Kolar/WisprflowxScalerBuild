@@ -8,9 +8,10 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class IntentOut(
-    val kind: String, // "flow" | "open_goal" | "refuse" | "unclear"
+    val kind: String, // "flow" | "open_goal" | "suggest" | "refuse" | "unclear"
     @SerialName("flow_id") val flowId: String? = null,
     val goal: String? = null,
+    val reply: String? = null,
     val lang: String = "en",
     val confidence: Double = 0.0,
 )

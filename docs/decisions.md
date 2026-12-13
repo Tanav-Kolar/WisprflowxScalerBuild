@@ -393,6 +393,14 @@ This document records every major/pivotal decision made across security, privacy
 - **Jury Talking Point:** "Showhow even guides you through itself by voice in 11 Indian languages, keeps a live session Activity log strictly in RAM with zero disk persistence, and deterministically detects when you finish sliding a Brightness or Volume bar without wasting an extra AI call."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/MainActivity.kt`, `ActionLog.kt`, `ScreenSnapshot.kt`, `SnapshotCapture.kt`, `PlannerSource.kt`, `ShowhowService.kt`, `android/app/src/main/res/values*/strings.xml`.
 
+## DEC-049 — Diagnostic Suggestion & Voice Consent Loop (`kind: "suggest"`)
+- **Date:** 2026-12-13
+- **Category:** User Flow / Architecture / Accessibility
+- **Decision:** Extend `/v1/intent` (`intent.schema.json`, `intent.prompt.md`, `server/app/planner.py`) with `"kind": "suggest"` plus an optional localized `"reply"` field (backward-compatible with existing `flow`/`open_goal`/`refuse`/`unclear` contracts). When an elder describes a symptom without naming a fix (e.g., *"I'm not getting new messages on WhatsApp, kya karu?"*), the router briefly diagnoses the likely cause, proposes one safe concrete fix (`goal`), speaks the explanation + consent question (`reply`) in the user's language, and auto-rearms the mic in `ListenSheetActivity` alongside tappable **Yes, show me / No** buttons. Spoken or tapped consent (`VoiceCommands.classifyConsent`) starts `ShowhowService.startPlannerGoal(goal)` immediately with zero extra network round-trip.
+- **Why:** Older users frequently describe *symptoms* ("WhatsApp isn't getting photos", "phone is full") rather than technical remedies ("open Manage storage"). Jumping straight into a destructive or unfamiliar flow without explaining *why* erodes trust; asking for consent first keeps Showhow calm, transparent, and human-in-the-loop without adding a new endpoint or multi-turn chat backend.
+- **Jury Talking Point:** "When a grandmother says 'I'm not getting new messages on WhatsApp, what do I do?', Showhow reasons about the likely cause, explains in her language that storage may be full, asks permission to clear large files, and only begins step-by-step guidance once she says 'Yes'."
+- **Implementation Anchor:** `planner/intent.schema.json`, `planner/intent.prompt.md`, `server/app/planner.py`, `android/app/src/main/java/app/showhow/IntentRouter.kt`, `VoiceCommands.kt`, `ListenSheetActivity.kt`.
+
 ## DEC-049 — WisprFlow-Style Auto-Listening Floating Voice Pill (`ListenSheetActivity`)
 - **Date:** 2026-12-13
 - **Category:** User Flow / Accessibility

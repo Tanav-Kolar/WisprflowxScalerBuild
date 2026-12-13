@@ -210,4 +210,17 @@ class VoiceTest {
             VoiceCommands.classify("wifi chalu karna hai"),
         )
     }
+
+    @Test
+    fun voiceCommands_classifiesConsentReplies() {
+        assertEquals(app.showhow.voice.ConsentReply.YES, VoiceCommands.classifyConsent("Yes, please!"))
+        assertEquals(app.showhow.voice.ConsentReply.YES, VoiceCommands.classifyConsent("हाँ, दिखाइए"))
+        assertEquals(app.showhow.voice.ConsentReply.YES, VoiceCommands.classifyConsent("haan karo"))
+        assertEquals(app.showhow.voice.ConsentReply.NO, VoiceCommands.classifyConsent("नहीं, रहने दो"))
+        assertEquals(app.showhow.voice.ConsentReply.NO, VoiceCommands.classifyConsent("no thanks"))
+        assertEquals(
+            app.showhow.voice.ConsentReply.OTHER,
+            VoiceCommands.classifyConsent("internet toh chal raha hai koi aur tarika batao"),
+        )
+    }
 }

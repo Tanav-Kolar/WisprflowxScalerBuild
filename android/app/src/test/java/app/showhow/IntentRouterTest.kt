@@ -104,4 +104,24 @@ class IntentRouterTest {
         assertTrue(sent.contains("<EMAIL>"))
         assertTrue(sent.contains("<URL>"))
     }
+
+    @Test
+    fun suggestIntentReturnsDiagnosticReplyAndGoal() = runTest {
+        val backend = RecordingBackend(
+            response = IntentOut(
+                kind = "suggest",
+                goal = "Open WhatsApp Manage storage to delete large files",
+                reply = "This often happens when storage is full. Should we delete large WhatsApp files?",
+                lang = "mixed",
+                confidence = 0.92,
+            ),
+        )
+        val router = IntentRouter(listOf(sampleFlow), Resilient({ listOf(backend) }), refusalHint)
+
+        val res = router.route("i am unable to get any more messages on whatsapp, kya karu")
+        assertTrue("Expected Suggest, got $res", res is RouteResult.Suggest)
+        res as RouteResult.Suggest
+        assertEquals("Open WhatsApp Manage storage to delete large files", res.goal)
+        assertTrue(res.reply.en.contains("storage is full"))
+    }
 }

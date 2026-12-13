@@ -10,6 +10,7 @@ import app.showhow.sanitizer.Sanitizer
 sealed interface RouteResult {
     data class StartFlow(val flow: Flow, val localMatch: Boolean) : RouteResult
     data class OpenGoal(val goal: String) : RouteResult
+    data class Suggest(val goal: String, val reply: Hint) : RouteResult
     data class Refuse(val hint: Hint) : RouteResult
     data class Unclear(val hint: Hint) : RouteResult
 }
@@ -69,6 +70,17 @@ class IntentRouter(
                 val goal = out.goal?.trim().orEmpty()
                 if (goal.isNotEmpty()) RouteResult.OpenGoal(goal)
                 else RouteResult.Unclear(unclearHint)
+            }
+            "suggest" -> {
+                val goal = out.goal?.trim().orEmpty()
+                val reply = out.reply?.trim().orEmpty()
+                if (goal.isNotEmpty() && reply.isNotEmpty()) {
+                    RouteResult.Suggest(goal = goal, reply = Hint(hi = reply, en = reply))
+                } else if (goal.isNotEmpty()) {
+                    RouteResult.OpenGoal(goal)
+                } else {
+                    RouteResult.Unclear(unclearHint)
+                }
             }
             "refuse" -> RouteResult.Refuse(refusalHint)
             else -> RouteResult.Unclear(unclearHint)

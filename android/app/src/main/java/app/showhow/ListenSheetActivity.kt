@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.showhow.model.ModelRegistry
+import app.showhow.voice.ConsentReply
 import app.showhow.voice.MidSessionCommand
 import app.showhow.voice.Recorder
 import app.showhow.voice.SttResult
@@ -166,6 +167,7 @@ class ListenSheetActivity : ComponentActivity() {
         var feedbackIsError by remember { mutableStateOf(false) }
         var autoRearmCount by remember { mutableIntStateOf(0) }
         var autoStartedOnce by remember { mutableStateOf(false) }
+        var pendingSuggestion by remember { mutableStateOf<RouteResult.Suggest?>(null) }
 
         val recorder = remember { Recorder() }
         var voiceJob by remember { mutableStateOf<Job?>(null) }
@@ -186,7 +188,7 @@ class ListenSheetActivity : ComponentActivity() {
 
         lateinit var startVoiceCapture: () -> Unit
 
-        fun scheduleVoiceRearm(promptHint: Hint) {
+        fun scheduleVoiceRearm(promptHint: Hint, fallbackDelayMs: Long = 3_400L) {
             if (autoRearmCount >= MAX_AUTO_REARMS || isFinishing || showMorePanel) {
                 ShowhowService.speakNow(promptHint)
                 return
@@ -203,14 +205,55 @@ class ListenSheetActivity : ComponentActivity() {
                 runOnUiThread { trigger() }
             }
             scope.launch {
-                delay(3_400L)
+                delay(fallbackDelayMs)
                 trigger()
             }
+        }
+
+        fun acceptPendingSuggestion(suggestion: RouteResult.Suggest) {
+            pendingSuggestion = null
+            recorder.requestStop()
+            ShowhowService.stopSpeaking()
+            feedbackIsError = false
+            feedbackBanner = getString(R.string.sheet_understood, suggestion.goal)
+            if (ShowhowService.startPlannerGoal(suggestion.goal)) {
+                finish()
+            } else {
+                showServiceOffWarning = true
+                isRouting = false
+            }
+        }
+
+        fun declinePendingSuggestion() {
+            pendingSuggestion = null
+            recorder.requestStop()
+            ShowhowService.stopSpeaking()
+            feedbackIsError = false
+            feedbackBanner = null
+            heardText = null
         }
 
         fun routeText(rawInput: String, fromVoice: Boolean) {
             val raw = rawInput.trim()
             if (raw.isEmpty() || isRouting) return
+
+            // If we're waiting for consent on a diagnostic suggestion, check Yes/No locally first.
+            val pending = pendingSuggestion
+            if (pending != null) {
+                when (VoiceCommands.classifyConsent(raw)) {
+                    ConsentReply.YES -> {
+                        acceptPendingSuggestion(pending)
+                        return
+                    }
+                    ConsentReply.NO -> {
+                        declinePendingSuggestion()
+                        return
+                    }
+                    ConsentReply.OTHER -> {
+                        pendingSuggestion = null
+                    }
+                }
+            }
 
             // Instant voice commands (stop / done / repeat) without a network round-trip.
             if (fromVoice) {
@@ -262,6 +305,18 @@ class ListenSheetActivity : ComponentActivity() {
                         } else {
                             showServiceOffWarning = true
                             isRouting = false
+                        }
+                    }
+                    is RouteResult.Suggest -> {
+                        pendingSuggestion = result
+                        feedbackIsError = false
+                        feedbackBanner = null
+                        isRouting = false
+                        if (fromVoice) {
+                            autoRearmCount = 0
+                            scheduleVoiceRearm(result.reply, fallbackDelayMs = 8_500L)
+                        } else {
+                            ShowhowService.speakNow(result.reply)
                         }
                     }
                     is RouteResult.Refuse -> {
@@ -391,6 +446,89 @@ class ListenSheetActivity : ComponentActivity() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Diagnostic suggestion + consent card (spoken + voice-rearmed + tappable Yes/No)
+                val activeSuggestion = pendingSuggestion
+                AnimatedVisibility(visible = activeSuggestion != null) {
+                    if (activeSuggestion != null) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = ShowhowColors.IvoryBg,
+                            border = BorderStroke(1.5.dp, ShowhowColors.TealAccent),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = activeSuggestion.reply.textFor(Prefs.currentLang),
+                                    color = ShowhowColors.InkPrimary,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Button(
+                                        onClick = { acceptPendingSuggestion(activeSuggestion) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ShowhowColors.TealAccent,
+                                            contentColor = Color.White,
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = Hint(
+                                                hi = "हाँ, दिखाइए",
+                                                en = "Yes, show me",
+                                                mr = "हो, दाखवा",
+                                                ta = "ஆம், காட்டு",
+                                                te = "అవును, చూపించు",
+                                                kn = "ಹೌದು, ತೋರಿಸಿ",
+                                                ml = "അതെ, കാണിക്കൂ",
+                                                bn = "হ্যাঁ, দেখান",
+                                                gu = "હા, બતાવો",
+                                                pa = "ਹਾਂ, ਦਿਖਾਓ",
+                                                or = "ହଁ, ଦେଖାନ୍ତୁ",
+                                            ).textFor(Prefs.currentLang),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { declinePendingSuggestion() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(0.75f)
+                                            .heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = Hint(
+                                                hi = "नहीं",
+                                                en = "No",
+                                                mr = "नाही",
+                                                ta = "இல்லை",
+                                                te = "వద్దు",
+                                                kn = "ಬೇಡ",
+                                                ml = "വേണ്ട",
+                                                bn = "না",
+                                                gu = "ના",
+                                                pa = "ਨਹੀਂ",
+                                                or = "ନା",
+                                            ).textFor(Prefs.currentLang),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Optional compact utility drawer (Type, Check this screen, Offline Guides, Active Stop)
                 AnimatedVisibility(visible = showMorePanel || showServiceOffWarning || (!micGranted && micPermanentlyDenied)) {
                     Surface(
