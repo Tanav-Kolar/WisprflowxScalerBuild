@@ -58,6 +58,10 @@ class PlannerSource(
     private var activeSliderInitialPercent: Int? = null
     private var activeSliderInitialText: String? = null
 
+    // Tracks the primary target app once entered (e.g. com.whatsapp, com.android.vending)
+    // so straying into an unrelated app emits StepDecision.OffPath and rings Back.
+    private var activeTargetPkg: String? = null
+
     // Deterministic handoff across Android's sandboxed Photo Picker (which hides its UI from
     // AccessibilityService while leaving WhatsApp's Attach button visible underneath).
     private var lastShownWasGallery = false
@@ -84,6 +88,18 @@ class PlannerSource(
                 clearActiveSliderLocked()
                 cancel()
                 return StepDecision.Done
+            }
+
+            // If we have entered the task's target app and the user strays into an unrelated app,
+            // emit OffPath immediately (zero LLM calls) so Showhow rings Back and guides them home.
+            val targetPkg = activeTargetPkg
+            if (targetPkg != null &&
+                screen.packageName.isNotEmpty() &&
+                screen.packageName != targetPkg &&
+                !isAllowedAuxiliaryPackage(screen.packageName)
+            ) {
+                cancel()
+                return StepDecision.OffPath
             }
 
             // If we just pointed at WhatsApp's Gallery button and the Attach sheet has now closed,
@@ -269,6 +285,22 @@ class PlannerSource(
         }
     }
 
+    private fun isAllowedAuxiliaryPackage(pkg: String): Boolean {
+        val lower = pkg.lowercase()
+        return lower == "com.android.systemui" ||
+            "launcher" in lower ||
+            "inputmethod" in lower ||
+            "keyboard" in lower ||
+            "gboard" in lower ||
+            "media" in lower ||
+            "gallery" in lower ||
+            "photos" in lower ||
+            "documentsui" in lower ||
+            "permissioncontroller" in lower ||
+            "packageinstaller" in lower ||
+            lower == "com.google.android.gms"
+    }
+
     private fun hasGalleryButton(screen: ScreenSnapshot): Boolean =
         screen.elements.any { el ->
             el.visible && (
@@ -366,6 +398,12 @@ class PlannerSource(
                     recordUnsure(limit = maxConsecutiveUnsure)
                 } else {
                     consecutiveUnsure = 0
+                    if (activeTargetPkg == null &&
+                        screen.packageName.isNotEmpty() &&
+                        !isAllowedAuxiliaryPackage(screen.packageName)
+                    ) {
+                        activeTargetPkg = screen.packageName
+                    }
                     val targetEl = screen.elementById(targetId)
                     val simple = targetEl?.className?.substringAfterLast('.')?.lowercase().orEmpty()
                     if (targetEl != null && ("seekbar" in simple || "slider" in simple)) {

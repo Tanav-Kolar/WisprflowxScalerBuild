@@ -879,10 +879,11 @@ class ShowhowService : AccessibilityService() {
     }
 
     private fun handlePossibleWrongTap(interaction: UiInteraction, snapshot: ScreenSnapshot?) {
-        if (!isPracticeSession || snapshot == null) return
+        if (!isSessionActive || snapshot == null) return
         val show = currentStepShow ?: return
         val now = System.currentTimeMillis()
-        if (now - lastWrongTapAtMs < 900L) return
+        val cooldownMs = if (isPracticeSession) 900L else 2_200L
+        if (now - lastWrongTapAtMs < cooldownMs) return
 
         val clickedViewId = interaction.viewId
         val targetEl = snapshot.elementById(show.targetElementId)
@@ -890,24 +891,38 @@ class ShowhowService : AccessibilityService() {
             (targetEl != null && !interaction.bounds.isEmpty && targetEl.bounds.contains(interaction.bounds))
         if (clickedTarget) return
 
-        // On Amount screen, tapping any digit or backspace is valid flexible amount entry.
-        val isAmountScreen = snapshot.elements.any { it.viewId == "app.showhow:id/practice_amount_root" }
-        if (isAmountScreen && clickedViewId != null && clickedViewId.startsWith("app.showhow:id/key_")) {
-            return
+        if (isPracticeSession) {
+            // On Amount screen, tapping any digit or backspace is valid flexible amount entry.
+            val isAmountScreen = snapshot.elements.any { it.viewId == "app.showhow:id/practice_amount_root" }
+            if (isAmountScreen && clickedViewId != null && clickedViewId.startsWith("app.showhow:id/key_")) {
+                return
+            }
+            // On PIN screen, PracticePayActivity handles wrong PIN digits directly with its own calm shake + voice.
+            val isPinScreen = snapshot.elements.any { it.viewId == "app.showhow:id/practice_pin_root" }
+            if (isPinScreen && clickedViewId != null && clickedViewId.startsWith("app.showhow:id/key_")) {
+                return
+            }
+            // On Scam screen before trapping, tapping the trap has its own dedicated handler.
+            if (clickedViewId == "app.showhow:id/btn_request_trap") return
+        } else {
+            // In third-party apps, avoid nagging on system nav, typing, or optional chat-list picks
+            // (e.g., when pointing at WhatsApp's Search bar while telling the user they can also tap a chat).
+            val vidLower = clickedViewId?.lowercase().orEmpty()
+            val clsLower = interaction.className.lowercase()
+            if ("back" in vidLower || "home" in vidLower || "recent" in vidLower) return
+            if ("edittext" in clsLower) return
+            val targetVid = targetEl?.viewId?.lowercase().orEmpty()
+            val targetDesc = targetEl?.desc?.lowercase().orEmpty()
+            if ("search" in targetVid || "search" in targetDesc) return
         }
-        // On PIN screen, PracticePayActivity handles wrong PIN digits directly with its own calm shake + voice.
-        val isPinScreen = snapshot.elements.any { it.viewId == "app.showhow:id/practice_pin_root" }
-        if (isPinScreen && clickedViewId != null && clickedViewId.startsWith("app.showhow:id/key_")) {
-            return
-        }
-        // On Scam screen before trapping, tapping the trap has its own dedicated handler.
-        if (clickedViewId == "app.showhow:id/btn_request_trap") return
 
         lastWrongTapAtMs = now
-        practiceGuidedAssisted = true
-        if (isPracticeSoloMode) {
-            practiceSoloAssisted = true
-            cancelSoloHesitation()
+        if (isPracticeSession) {
+            practiceGuidedAssisted = true
+            if (isPracticeSoloMode) {
+                practiceSoloAssisted = true
+                cancelSoloHesitation()
+            }
         }
         val tappedLabel = interaction.text ?: interaction.desc
         val wrongHint = WrongTapFormatter.format(

@@ -458,4 +458,76 @@ class PlannerSourceTest {
         )
         assertEquals(StepDecision.Done, done)
     }
+
+    @Test
+    fun openingWrongAppMidPlannerSessionReturnsOffPathAndResumesOnReturn() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(
+                action = "point",
+                n = 1,
+                hint = Hint("अटैच पर दबाएँ", "Tap Attach"),
+                expected = "Attachment sheet opens",
+                confidence = 0.95,
+            )
+        }
+        val source = PlannerSource(
+            goal = "Send a photo on WhatsApp",
+            resilient = Resilient({ listOf(backend) }),
+            scope = this,
+            onDecisionReady = {},
+            refusalHint = refusalHint,
+        )
+        val session = SessionState("p")
+        val whatsappScreen = ScreenSnapshot(
+            packageName = "com.whatsapp",
+            elements = listOf(
+                UiElement(
+                    id = 1,
+                    parentId = null,
+                    className = "android.widget.ImageButton",
+                    viewId = "com.whatsapp:id/input_attach_button",
+                    text = null,
+                    desc = "Attach",
+                    clickable = true,
+                    scrollable = false,
+                    password = false,
+                    visible = true,
+                    bounds = Rect4(700, 2100, 800, 2200),
+                ),
+            ),
+            takenAtMs = 1_000L,
+        )
+        source.next(session, whatsappScreen)
+        advanceUntilIdle()
+        val shown = source.next(session, whatsappScreen)
+        assertTrue("Expected Show in WhatsApp, got $shown", shown is StepDecision.Show)
+        assertEquals(1, backend.calls)
+
+        // User accidentally switches to Chrome -> OffPath immediately with zero LLM calls!
+        val chromeScreen = ScreenSnapshot(
+            packageName = "com.android.chrome",
+            elements = listOf(
+                UiElement(
+                    id = 1,
+                    parentId = null,
+                    className = "android.widget.EditText",
+                    viewId = "com.android.chrome:id/url_bar",
+                    text = "Search",
+                    desc = null,
+                    clickable = true,
+                    scrollable = false,
+                    password = false,
+                    visible = true,
+                    bounds = Rect4(50, 100, 900, 200),
+                ),
+            ),
+            takenAtMs = 2_000L,
+        )
+        assertEquals(StepDecision.OffPath, source.next(session, chromeScreen))
+        assertEquals(1, backend.calls) // Zero extra LLM calls while off-path
+
+        // User taps Back and returns to WhatsApp -> resumes cleanly!
+        val resumed = source.next(session, whatsappScreen)
+        assertTrue("Expected Show on return to WhatsApp, got $resumed", resumed is StepDecision.Show)
+    }
 }
