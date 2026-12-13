@@ -401,6 +401,14 @@ This document records every major/pivotal decision made across security, privacy
 - **Jury Talking Point:** "When a grandmother says 'I'm not getting new messages on WhatsApp, what do I do?', Showhow reasons about the likely cause, explains in her language that storage may be full, asks permission to clear large files, and only begins step-by-step guidance once she says 'Yes'."
 - **Implementation Anchor:** `planner/intent.schema.json`, `planner/intent.prompt.md`, `server/app/planner.py`, `android/app/src/main/java/app/showhow/IntentRouter.kt`, `VoiceCommands.kt`, `ListenSheetActivity.kt`.
 
+## DEC-050 — Screen-Level Privacy Block on DigiLocker Document Viewer (`meta_data_zoom_layout` / `meta_toolbar`)
+- **Date:** 2026-12-13
+- **Category:** Privacy & Masking / Security
+- **Decision:** Activate `AppLists.BLOCKED_SCREENS` for DigiLocker (`com.digilocker.android`) anchored on its verified document-viewer IDs (`com.digilocker.android:id/meta_data_zoom_layout` and `com.digilocker.android:id/meta_toolbar`, reason `digilocker_document`). Guidance works all the way through DigiLocker navigation and the Issued Documents list, then automatically blocks (`SanitizeResult.Blocked`), sends zero bytes to the server, pauses the live mic, and steps back the instant any Aadhaar/PAN/Driving Licence document opens.
+- **Why:** Government identity documents contain unredacted personal details (name, DOB, address, QR code, ID numbers) that must never leave the device—even masked—while elders still need visual guidance navigating DigiLocker's menus up to the document.
+- **Jury Talking Point:** "Showhow guides you right up to your Aadhaar card in DigiLocker, and the exact millisecond the document opens, our screen-level privacy gate kicks in—pausing the mic, hiding the overlay, and sending zero bytes off the phone."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/sanitizer/AppLists.kt` (`BLOCKED_SCREENS`).
+
 ## DEC-049 — WisprFlow-Style Auto-Listening Floating Voice Pill (`ListenSheetActivity`)
 - **Date:** 2026-12-13
 - **Category:** User Flow / Accessibility

@@ -103,16 +103,18 @@ object AppLists {
      * Screen-level blocks: a package is allowed up to a sensitive screen, then blocked when [anchor] matches.
      */
     val BLOCKED_SCREENS: List<ScreenBlock> = listOf(
-        // DigiLocker document viewer: guidance works up to the document list, stops at the document itself.
-        // NEEDS CLARIFICATION:
-        // - human confirms this privacy rule
-        // - human confirms DigiLocker's package id (e.g. "com.digilocker.android")
-        // - human fills in the anchor from SHOWHOW_TREE dumps
-        // ScreenBlock(
-        //     packageName = "com.digilocker.android",
-        //     anchor = ElementMatcher(viewId = "..."),
-        //     reason = "digilocker_document",
-        // ),
+        // DigiLocker document viewer (Aadhaar, PAN, Driving Licence, etc.):
+        // guidance works up to the Issued Documents list, then blocks and sends zero bytes on the document itself.
+        ScreenBlock(
+            packageName = "com.digilocker.android",
+            anchor = ElementMatcher(viewId = "com.digilocker.android:id/meta_data_zoom_layout"),
+            reason = "digilocker_document",
+        ),
+        ScreenBlock(
+            packageName = "com.digilocker.android",
+            anchor = ElementMatcher(viewId = "com.digilocker.android:id/meta_toolbar"),
+            reason = "digilocker_document",
+        ),
     )
 
     /**
