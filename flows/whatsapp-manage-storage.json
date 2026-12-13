@@ -1,0 +1,182 @@
+{
+  "id": "whatsapp-manage-storage",
+  "version": 1,
+  "title": {
+    "hi": "WhatsApp स्टोरेज खाली करें",
+    "en": "Free up WhatsApp storage",
+    "mr": "WhatsApp स्टोरेज रिकामे करा",
+    "ta": "WhatsApp சேமிப்பகத்தை காலியாக்கு",
+    "te": "WhatsApp స్టోరేజ్ ఖాళీ చేయండి",
+    "kn": "WhatsApp ಸ್ಟೋರೇಜ್ ಖಾಲಿ ಮಾಡಿ",
+    "ml": "WhatsApp സ്റ്റോറേജ് കാലിയാക്കുക",
+    "bn": "WhatsApp স্টোরেজ খালি করুন",
+    "gu": "WhatsApp સ્ટોરેજ ખાલી કરો",
+    "pa": "WhatsApp ਸਟੋਰੇਜ ਖਾਲੀ ਕਰੋ",
+    "or": "WhatsApp ଷ୍ଟୋରେଜ୍ ଖାଲି କରନ୍ତୁ"
+  },
+  "triggers": {
+    "hi": [
+      "व्हाट्सऐप स्टोरेज खाली करो",
+      "व्हाट्सऐप की स्टोरेज भर गई",
+      "बड़े वीडियो डिलीट करने हैं",
+      "व्हाट्सऐप पर मैसेज नहीं आ रहे"
+    ],
+    "en": [
+      "whatsapp storage",
+      "free up whatsapp storage",
+      "manage whatsapp storage",
+      "delete large whatsapp files",
+      "whatsapp storage full",
+      "whatsapp ki storage bhar gayi",
+      "bade video delete"
+    ]
+  },
+  "recordedOn": {
+    "device": "Pixel 9a",
+    "android": "16",
+    "locale": "en-IN"
+  },
+  "steps": [
+    {
+      "id": "open-whatsapp",
+      "screen": { "package": "*" },
+      "target": {
+        "textAny": ["WhatsApp", "व्हाट्सऐप"],
+        "descAny": ["WhatsApp", "व्हाट्सऐप"]
+      },
+      "hint": {
+        "hi": "WhatsApp ऐप खोलिए",
+        "en": "Open the WhatsApp app",
+        "mr": "WhatsApp ॲप उघडा",
+        "ta": "WhatsApp செயலியைத் திறக்கவும்",
+        "te": "WhatsApp యాప్ తెరవండి",
+        "kn": "WhatsApp ಆ್ಯಪ್ ತೆರೆಯಿರಿ",
+        "ml": "WhatsApp ആപ്പ് തുറക്കുക",
+        "bn": "WhatsApp অ্যাপ খুলুন",
+        "gu": "WhatsApp ઍપ ખોલો",
+        "pa": "WhatsApp ਐਪ ਖੋਲ੍ਹੋ",
+        "or": "WhatsApp ଆପ୍ ଖୋଲନ୍ତୁ"
+      },
+      "notFoundHint": {
+        "hi": "नीचे से उंगली ऊपर खिसकाइए और WhatsApp खोलिए",
+        "en": "Slide your finger up from the bottom, then open WhatsApp",
+        "mr": "खालून बोट वर सरकवा आणि WhatsApp उघडा",
+        "ta": "கீழிருந்து விரலை மேலே நகர்த்தி, WhatsApp திறக்கவும்",
+        "te": "కింది నుండి వేలిని పైకి జరపండి, తర్వాత WhatsApp తెరవండి",
+        "kn": "ಕೆಳಗಿನಿಂದ ಬೆರಳನ್ನು ಮೇಲಕ್ಕೆ ಸರಿಸಿ, ನಂತರ WhatsApp ತೆರೆಯಿರಿ",
+        "ml": "താഴെ നിന്ന് വിരൽ മുകളിലേക്ക് നീക്കി WhatsApp തുറക്കുക",
+        "bn": "নিচ থেকে আঙুল ওপরে টানুন এবং WhatsApp খুলুন",
+        "gu": "નીચેથી આંગળી ઉપર સરકાવો અને WhatsApp ખોલો",
+        "pa": "ਹੇਠਾਂ ਤੋਂ ਉਂਗਲੀ ਉੱਪਰ ਖਿਸਕਾਓ ਅਤੇ WhatsApp ਖੋਲ੍ਹੋ",
+        "or": "ତଳୁ ଆଙ୍ଗୁଠି ଉପରକୁ ଟାଣନ୍ତୁ ଏବଂ WhatsApp ଖୋଲନ୍ତୁ"
+      }
+    },
+    {
+      "id": "open-more-options",
+      "screen": { "package": "com.whatsapp" },
+      "target": {
+        "viewId": "com.whatsapp:id/menuitem_overflow",
+        "descAny": ["More options", "अधिक विकल्प"]
+      },
+      "hint": {
+        "hi": "सबसे ऊपर दाईं ओर तीन बिंदु पर दबाएँ",
+        "en": "Tap the three dots at the top right",
+        "mr": "वर उजवीकडे तीन ठिपक्यांवर टॅप करा",
+        "ta": "மேல் வலதுபுறம் உள்ள மூன்று புள்ளிகளைத் தட்டவும்",
+        "te": "పైన కుడివైపు ఉన్న మూడు చుక్కలపై నొక్కండి",
+        "kn": "ಮೇಲೆ ಬಲಭಾಗದಲ್ಲಿರುವ ಮೂರು ಚುಕ್ಕೆಗಳನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "മുകളിൽ വലതുവശത്തെ മൂന്ന് കുത്തുകളിൽ ടാപ്പ് ചെയ്യുക",
+        "bn": "ওপরে ডানদিকে তিনটি বিন্দুতে ট্যাপ করুন",
+        "gu": "ઉપર જમણી બાજુ ત્રણ ટપકાં પર ટૅપ કરો",
+        "pa": "ਉੱਪਰ ਸੱਜੇ ਪਾਸੇ ਤਿੰਨ ਬਿੰਦੂਆਂ 'ਤੇ ਟੈਪ ਕਰੋ",
+        "or": "ଉପରେ ଡାହାଣ ପଟେ ତିନୋଟି ବିନ୍ଦୁରେ ଟ୍ୟାପ୍ କରନ୍ତୁ"
+      }
+    },
+    {
+      "id": "open-whatsapp-settings",
+      "screen": { "package": "com.whatsapp" },
+      "target": {
+        "textAny": ["Settings", "सेटिंग्स"]
+      },
+      "hint": {
+        "hi": "Settings पर टैप कीजिए",
+        "en": "Tap Settings",
+        "mr": "Settings वर टॅप करा",
+        "ta": "Settings என்பதைத் தட்டவும்",
+        "te": "Settings పై నొక్కండి",
+        "kn": "Settings ಮೇಲೆ ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "Settings ടാപ്പ് ചെയ്യുക",
+        "bn": "Settings-এ ট্যাপ করুন",
+        "gu": "Settings પર ટૅપ કરો",
+        "pa": "Settings 'ਤੇ ਟੈਪ ਕਰੋ",
+        "or": "Settings ଉପରେ ଟ୍ୟାପ୍ କରନ୍ତୁ"
+      }
+    },
+    {
+      "id": "open-storage-and-data",
+      "screen": { "package": "com.whatsapp" },
+      "target": {
+        "textAny": ["Storage and data", "स्टोरेज और डेटा"]
+      },
+      "hint": {
+        "hi": "Storage and data पर टैप कीजिए",
+        "en": "Tap Storage and data",
+        "mr": "Storage and data वर टॅप करा",
+        "ta": "Storage and data என்பதைத் தட்டவும்",
+        "te": "Storage and data పై నొక్కండి",
+        "kn": "Storage and data ಮೇಲೆ ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "Storage and data ടാപ്പ് ചെയ്യുക",
+        "bn": "Storage and data-তে ট্যাপ করুন",
+        "gu": "Storage and data પર ટૅપ કરો",
+        "pa": "Storage and data 'ਤੇ ਟੈਪ ਕਰੋ",
+        "or": "Storage and data ଉପରେ ଟ୍ୟାପ୍ କରନ୍ତୁ"
+      }
+    },
+    {
+      "id": "open-manage-storage",
+      "screen": { "package": "com.whatsapp" },
+      "target": {
+        "textAny": ["Manage storage", "स्टोरेज मैनेज करें"]
+      },
+      "hint": {
+        "hi": "Manage storage पर टैप कीजिए",
+        "en": "Tap Manage storage",
+        "mr": "Manage storage वर टॅप करा",
+        "ta": "Manage storage என்பதைத் தட்டவும்",
+        "te": "Manage storage పై నొక్కండి",
+        "kn": "Manage storage ಮೇಲೆ ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "Manage storage ടാപ്പ് ചെയ്യുക",
+        "bn": "Manage storage-এ ট্যাপ করুন",
+        "gu": "Manage storage પર ટૅપ કરો",
+        "pa": "Manage storage 'ਤੇ ਟੈਪ ਕਰੋ",
+        "or": "Manage storage ଉପରେ ଟ୍ୟାପ୍ କରନ୍ତୁ"
+      }
+    },
+    {
+      "id": "open-larger-than-5mb",
+      "screen": {
+        "package": "com.whatsapp",
+        "anchor": {
+          "textAny": ["Manage storage", "Review and delete items", "स्टोरेज मैनेज करें"]
+        }
+      },
+      "target": {
+        "textAny": ["Larger than 5 MB", "Forwarded many times", "5 MB से बड़े"]
+      },
+      "hint": {
+        "hi": "बड़ी फ़ाइलें देखने के लिए Larger than 5 MB पर दबाएँ",
+        "en": "Tap Larger than 5 MB to review and delete big files",
+        "mr": "मोठ्या फाइल्स पाहण्यासाठी Larger than 5 MB वर टॅप करा",
+        "ta": "பெரிய கோப்புகளைப் பார்க்க Larger than 5 MB தட்டவும்",
+        "te": "పెద్ద ఫైళ్లను చూడటానికి Larger than 5 MB పై నొక్కండి",
+        "kn": "ದೊಡ್ಡ ಫೈಲ್‌ಗಳನ್ನು ನೋಡಲು Larger than 5 MB ಟ್ಯಾಪ್ ಮಾಡಿ",
+        "ml": "വലിയ ഫയലുകൾ കാണാൻ Larger than 5 MB ടാപ്പ് ചെയ്യുക",
+        "bn": "বড় ফাইল দেখতে Larger than 5 MB-এ ট্যাপ করুন",
+        "gu": "મોટી ફાઇલો જોવા માટે Larger than 5 MB પર ટૅપ કરો",
+        "pa": "ਵੱਡੀਆਂ ਫ਼ਾਈਲਾਂ ਦੇਖਣ ਲਈ Larger than 5 MB 'ਤੇ ਟੈਪ ਕਰੋ",
+        "or": "ବଡ଼ ଫାଇଲ୍ ଦେଖିବାକୁ Larger than 5 MB ଟ୍ୟାପ୍ କରନ୍ତୁ"
+      },
+      "completeOn": "interaction"
+    }
+  ]
+}
