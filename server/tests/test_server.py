@@ -513,3 +513,73 @@ def test_stt_falls_back_to_gemini_on_sarvam_402() -> None:
     assert env["result"] == {"text": "brightness badhao", "lang": "mr-IN"}
     assert len(sarvam.calls) == 1
     assert len(gemini.calls) == 1
+
+
+def test_intent_suggest_validates_goal_and_reply():
+    scripted = FakeOpenAIProvider(
+        [
+            # First response missing reply -> triggers 1-shot repair
+            _chat_completion(
+                json.dumps(
+                    {
+                        "kind": "suggest",
+                        "flow_id": None,
+                        "goal": "Open WhatsApp Manage storage to delete large files",
+                        "reply": None,
+                        "lang": "mixed",
+                        "confidence": 0.9,
+                    }
+                )
+            ),
+            # Repaired response includes both goal and reply
+            _chat_completion(
+                json.dumps(
+                    {
+                        "kind": "suggest",
+                        "flow_id": None,
+                        "goal": "Open WhatsApp Manage storage to delete large files",
+                        "reply": "This can happen when phone storage is full. Should we free up space by deleting large WhatsApp files?",
+                        "lang": "mixed",
+                        "confidence": 0.92,
+                    }
+                )
+            ),
+        ]
+    )
+    registry = RegistryConfig(
+        default="fake",
+        fallback=[],
+        providers={
+            "fake": ProviderConfig(
+                name="fake",
+                base_url="http://fake.local/v1",
+                model="fake-model",
+                api_key_env=None,
+                timeout_s=2.0,
+                json_mode="json_object",
+            )
+        },
+    )
+    app = create_app(
+        registry=registry,
+        contract=Contract.load(PLANNER_DIR),
+        http_client_factory=lambda cfg: scripted.make_client(cfg.timeout_s),
+    )
+    client = TestClient(app)
+    resp = client.post(
+        "/v1/intent",
+        json={
+            "masked_text": "i am unable to get any more messages on whatsapp, kya karu",
+            "flows": [],
+            "lang": "hi-IN",
+        },
+    )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["result"]["kind"] == "suggest"
+    assert "Manage storage" in env["result"]["goal"]
+    assert "free up space" in env["result"]["reply"]
+    assert len(scripted.calls) == 2
+    assert "Hindi" in scripted.calls[0]["messages"][0]["content"]
+

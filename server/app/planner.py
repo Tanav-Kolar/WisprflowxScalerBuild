@@ -83,6 +83,12 @@ def _validate_intent(data: dict[str, Any], schema: dict[str, Any], valid_flow_id
         return "flow_id must be null unless kind is 'flow'"
     if kind == "open_goal" and (not goal or not str(goal).strip()):
         return "goal must be a non-empty string when kind is 'open_goal'"
+    if kind == "suggest":
+        reply = data.get("reply")
+        if not goal or not str(goal).strip():
+            return "goal must be a non-empty string when kind is 'suggest'"
+        if not reply or not str(reply).strip():
+            return "reply must be a non-empty string when kind is 'suggest'"
     return None
 
 
@@ -350,6 +356,26 @@ def _step_system_prompt(base_prompt: str, lang: str | None) -> str:
     )
 
 
+def _intent_system_prompt(base_prompt: str, lang: str | None) -> str:
+    code = (lang or "").strip()
+    if not code:
+        return base_prompt
+    if code in ("en", "en-IN"):
+        name = "English"
+    elif code in ("hi", "hi-IN"):
+        name = "Hindi"
+    else:
+        name = _LANG_DISPLAY_NAMES.get(code)
+    if not name:
+        return base_prompt
+    return (
+        f"{base_prompt}\n\n"
+        f"IMPORTANT LANGUAGE OVERRIDE: The user's chosen language is {name} ({code}). "
+        f"Whenever `kind` is \"suggest\", write `reply` in natural, simple, warm everyday {name} "
+        f"(using native {name} script, max 220 chars), and keep `goal` as a short English imperative."
+    )
+
+
 def run_intent(
     registry: RegistryConfig,
     contract: Contract,
@@ -378,11 +404,12 @@ def run_intent(
     if lang:
         user_payload["lang"] = lang
 
+    system_prompt = _intent_system_prompt(contract.intent_prompt, lang)
     last_env: dict[str, Any] | None = None
     for provider in candidates:
         env = _call_single_provider(
             provider,
-            system_prompt=contract.intent_prompt,
+            system_prompt=system_prompt,
             user_payload=user_payload,
             schema_name="showhow_intent",
             schema=contract.intent_schema,

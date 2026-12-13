@@ -9,7 +9,7 @@
   "properties": {
     "kind": {
       "type": "string",
-      "enum": ["flow", "open_goal", "refuse", "unclear"]
+      "enum": ["flow", "open_goal", "suggest", "refuse", "unclear"]
     },
     "flow_id": {
       "type": ["string", "null"]
@@ -17,6 +17,10 @@
     "goal": {
       "type": ["string", "null"],
       "maxLength": 80
+    },
+    "reply": {
+      "type": ["string", "null"],
+      "maxLength": 240
     },
     "lang": {
       "type": "string",
