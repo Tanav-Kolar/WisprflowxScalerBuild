@@ -266,24 +266,49 @@ class PlannerSource(
                 )
         }
 
-    private fun findVisibleSendButton(screen: ScreenSnapshot): UiElement? =
-        screen.elements.firstOrNull { el ->
-            el.visible && el.clickable && (
-                el.viewId == "com.whatsapp:id/send" ||
-                    el.desc?.trim().equals("Send", ignoreCase = true) ||
-                    el.text?.trim().equals("Send", ignoreCase = true)
+    private fun findVisibleSendButton(screen: ScreenSnapshot): UiElement? {
+        val isPicker = "media" in screen.packageName.lowercase() || "gallery" in screen.packageName.lowercase()
+        return screen.elements.firstOrNull { el ->
+            if (!el.visible || !el.clickable) return@firstOrNull false
+            val vid = el.viewId?.lowercase().orEmpty()
+            val desc = el.desc?.trim().orEmpty()
+            val text = el.text?.trim().orEmpty()
+            val matchesSend = vid.endsWith(":id/send") ||
+                "send_btn" in vid ||
+                "media_send" in vid ||
+                desc.equals("Send", ignoreCase = true) ||
+                desc.startsWith("Send ", ignoreCase = true) ||
+                text.equals("Send", ignoreCase = true) ||
+                text.startsWith("Send ", ignoreCase = true)
+            val matchesPickerConfirm = isPicker && (
+                desc.equals("Done", ignoreCase = true) ||
+                    text.equals("Done", ignoreCase = true) ||
+                    desc.equals("Add", ignoreCase = true) ||
+                    desc.startsWith("Add ", ignoreCase = true) ||
+                    text.equals("Add", ignoreCase = true) ||
+                    text.startsWith("Add ", ignoreCase = true)
                 )
+            matchesSend || matchesPickerConfirm
         }
+    }
 
     private fun isGalleryInteraction(interaction: UiInteraction): Boolean =
         interaction.viewId == "com.whatsapp:id/pickfiletype_gallery_holder" ||
             interaction.desc?.trim().equals("Gallery", ignoreCase = true) ||
             interaction.text?.trim().equals("Gallery", ignoreCase = true)
 
-    private fun isSendInteraction(interaction: UiInteraction): Boolean =
-        interaction.viewId == "com.whatsapp:id/send" ||
-            interaction.desc?.trim().equals("Send", ignoreCase = true) ||
-            interaction.text?.trim().equals("Send", ignoreCase = true)
+    private fun isSendInteraction(interaction: UiInteraction): Boolean {
+        val vid = interaction.viewId?.lowercase().orEmpty()
+        val desc = interaction.desc?.trim().orEmpty()
+        val text = interaction.text?.trim().orEmpty()
+        return vid.endsWith(":id/send") ||
+            "send_btn" in vid ||
+            "media_send" in vid ||
+            desc.equals("Send", ignoreCase = true) ||
+            desc.startsWith("Send ", ignoreCase = true) ||
+            text.equals("Send", ignoreCase = true) ||
+            text.startsWith("Send ", ignoreCase = true)
+    }
 
     private fun hasActiveSliderChanged(screen: ScreenSnapshot): Boolean {
         val bounds = activeSliderBounds ?: return false
