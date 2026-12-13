@@ -133,4 +133,8 @@
     <string name="planner_looking">देख रहा हूँ…</string>
     <string name="planner_unsure">मुझे पक्का नहीं पता। थोड़ा ऊपर-नीचे स्क्रॉल करके देखिए।</string>
     <string name="planner_limit">मैं यहाँ मदद नहीं कर पा रहा…</string>
+    <string name="home_practice_badge">सुरक्षित अभ्यास · असली पैसे नहीं</string>
+    <string name="home_practice_title">सुरक्षित पेमेंट अभ्यास</string>
+    <string name="home_practice_body">अपने असली ऐप में पैसे भेजने से पहले यहाँ सुरक्षित अभ्यास करें और धोखे से बचना सीखें।</string>
+    <string name="home_practice_btn">अभ्यास शुरू करें →</string>
 </resources>

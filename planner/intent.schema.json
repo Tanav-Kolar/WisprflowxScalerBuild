@@ -2,14 +2,26 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://showhow.app/schemas/intent.schema.json",
   "title": "Showhow Intent Output",
-  "contractVersion": 1,
+  "contractVersion": 2,
   "type": "object",
   "additionalProperties": false,
   "required": ["kind", "flow_id", "goal", "lang", "confidence"],
   "properties": {
     "kind": {
       "type": "string",
-      "enum": ["flow", "open_goal", "suggest", "refuse", "unclear"]
+      "enum": [
+        "flow",
+        "open_goal",
+        "suggest",
+        "refuse",
+        "refuse_secret",
+        "refuse_payment_offer_practice",
+        "unclear"
+      ]
+    },
+    "mode": {
+      "type": ["string", "null"],
+      "enum": ["do_now", "learn", null]
     },
     "flow_id": {
       "type": ["string", "null"]

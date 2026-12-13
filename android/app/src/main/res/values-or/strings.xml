@@ -133,4 +133,8 @@
     <string name="planner_looking">ଦେଖୁଛି…</string>
     <string name="planner_unsure">ନିଶ୍ଚିତ ନୁହେଁ। ଟିକେ ଉପରକୁ କିମ୍ବା ତଳକୁ ସ୍କ୍ରୋଲ୍ କରି ଦେଖନ୍ତୁ।</string>
     <string name="planner_limit">ଏଠାରେ ଆଉ ସାହାଯ୍ୟ କରିପାରୁନାହିଁ…</string>
+    <string name="home_practice_badge">ସୁରକ୍ଷିତ ଅଭ୍ୟାସ · ଅସଲି ଟଙ୍କା ନୁହେଁ</string>
+    <string name="home_practice_title">ସୁରକ୍ଷିତ ପେମେଣ୍ଟ ଅଭ୍ୟାସ</string>
+    <string name="home_practice_body">ଅସଲି ଆପ୍ ବ୍ୟବହାର କରିବା ପୂର୍ବରୁ ଏଠାରେ ସୁରକ୍ଷିତ ଭାବେ ଟଙ୍କା ପଠାଇବା ଓ ଠକେଇ ଚିହ୍ନିବା ଶିଖନ୍ତୁ।</string>
+    <string name="home_practice_btn">ଅଭ୍ୟାସ ଆରମ୍ଭ କରନ୍ତୁ →</string>
 </resources>

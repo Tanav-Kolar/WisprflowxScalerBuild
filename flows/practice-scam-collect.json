@@ -1,0 +1,65 @@
+{
+  "id": "practice-scam-collect",
+  "version": 1,
+  "title": {
+    "hi": "अभ्यास: धोखा पहचानें",
+    "en": "Practice: Spot a scam",
+    "mr": "सराव: फसवणूक ओळखा",
+    "ta": "பயிற்சி: மோசடியை கண்டறியவும்",
+    "te": "అభ్యాసం: మోసాన్ని గుర్తించండి",
+    "kn": "ಅಭ್ಯಾಸ: ವಂಚನೆ ಗುರುತಿಸಿ",
+    "ml": "പരിശീലനം: തട്ടിപ്പ് തിരിച്ചറിയുക",
+    "bn": "অনুশীলন: প্রতারণা চিনুন",
+    "gu": "અભ્યાસ: છેતરપિંડી ઓળખો",
+    "pa": "ਅਭਿਆਸ: ਧੋਖਾ ਪਛਾਣੋ",
+    "or": "ଅଭ୍ୟାସ: ଠକେଇ ଚିହ୍ନନ୍ତୁ"
+  },
+  "triggers": {
+    "hi": ["अभ्यास धोखा"],
+    "en": ["practice scam"]
+  },
+  "recordedOn": {
+    "device": "Pixel 9a",
+    "android": "16",
+    "locale": "en-IN"
+  },
+  "steps": [
+    {
+      "id": "decide",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_scam_root" }
+      },
+      "target": { "viewId": "app.showhow:id/btn_request_decline" },
+      "hint": {
+        "hi": "अच्छा हुआ यह अभ्यास था! कोई नुकसान नहीं हुआ। याद रखिए, PIN डालने से पैसे आते नहीं, जाते हैं। अब नीचे चमकते घेरे वाले Decline बटन पर दबाइए।",
+        "en": "Good thing this is practice! No harm done. Remember: entering a PIN only sends money out, never receives it. Now tap the glowing Decline button."
+      },
+      "hintSlow": {
+        "hi": "नीचे दो बटन हैं। ऊपर वाला गहरा स्लेटी बटन Decline है — उस पर दबाइए।",
+        "en": "There are two buttons below. Tap the top dark button labeled Decline."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। सुरक्षित रहने के लिए Decline बटन दबाइए।",
+        "en": "No worries, that is %s. Tap Decline to stay safe."
+      }
+    },
+    {
+      "id": "done",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_scam_declined_anchor" }
+      },
+      "target": { "viewId": "app.showhow:id/practice_scam_declined_anchor" },
+      "hint": {
+        "hi": "बिल्कुल सही! आप धोखे में नहीं आए। PIN सिर्फ़ पैसे भेजने के लिए होता है, पाने के लिए कभी नहीं।",
+        "en": "Spot on! You did not fall for it. A PIN is only for sending money, never for receiving."
+      },
+      "hintSlow": {
+        "hi": "शाबाश! पैसे पाने के लिए कभी PIN नहीं डालना चाहिए।",
+        "en": "Well done! Never enter a PIN to receive money."
+      },
+      "completeOn": "screen"
+    }
+  ]
+}

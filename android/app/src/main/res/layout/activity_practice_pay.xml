@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/practice_activity_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FFFFFF"
+    android:fitsSystemWindows="true"
+    android:importantForAutofill="noExcludeDescendants"
+    android:orientation="vertical">
+
+    <!-- Pinned non-scrollable striped practice banner -->
+    <FrameLayout
+        android:id="@+id/practice_banner"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:background="@drawable/bg_practice_stripes"
+        android:paddingHorizontal="12dp">
+
+        <TextView
+            android:id="@+id/practice_banner_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_practice_pill"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="3dp"
+            android:textColor="#0F172A"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </FrameLayout>
+
+    <!-- Solo Confidence Run sub-banner (hidden in normal guided mode) -->
+    <TextView
+        android:id="@+id/practice_solo_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#3730A3"
+        android:gravity="center"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <FrameLayout
+        android:id="@+id/practice_screen_container"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+</LinearLayout>

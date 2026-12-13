@@ -150,4 +150,8 @@
     <string name="planner_looking">Looking…</string>
     <string name="planner_unsure">I\'m not sure. Try scrolling up or down.</string>
     <string name="planner_limit">I can\'t help further here…</string>
+    <string name="home_practice_badge">Safe Sandbox · No real money</string>
+    <string name="home_practice_title">Safe Payment Practice</string>
+    <string name="home_practice_body">Practice sending money and spotting scams safely before using your real payment app.</string>
+    <string name="home_practice_btn">Start Practice →</string>
 </resources>

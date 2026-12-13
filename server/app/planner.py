@@ -76,6 +76,7 @@ def _validate_intent(data: dict[str, Any], schema: dict[str, Any], valid_flow_id
     kind = data.get("kind")
     flow_id = data.get("flow_id")
     goal = data.get("goal")
+    mode = data.get("mode")
     if kind == "flow":
         if not flow_id or flow_id not in valid_flow_ids:
             return f"flow_id must be one of {sorted(valid_flow_ids)}"
@@ -89,6 +90,11 @@ def _validate_intent(data: dict[str, Any], schema: dict[str, Any], valid_flow_id
             return "goal must be a non-empty string when kind is 'suggest'"
         if not reply or not str(reply).strip():
             return "reply must be a non-empty string when kind is 'suggest'"
+    if kind == "refuse_payment_offer_practice":
+        if mode not in ("do_now", "learn"):
+            return "mode must be 'do_now' or 'learn' when kind is 'refuse_payment_offer_practice'"
+    elif mode is not None:
+        return "mode must be null unless kind is 'refuse_payment_offer_practice'"
     return None
 
 

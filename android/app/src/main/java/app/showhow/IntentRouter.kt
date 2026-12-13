@@ -5,48 +5,74 @@ import app.showhow.net.BilingualSummary
 import app.showhow.net.FlowSummary
 import app.showhow.net.IntentRequest
 import app.showhow.net.TriggersSummary
+import app.showhow.practice.PracticeCopy
+import app.showhow.practice.RelationWord
 import app.showhow.sanitizer.Sanitizer
+
+enum class PracticeOfferMode {
+    DO_NOW,
+    LEARN,
+}
 
 sealed interface RouteResult {
     data class StartFlow(val flow: Flow, val localMatch: Boolean) : RouteResult
     data class OpenGoal(val goal: String) : RouteResult
     data class Suggest(val goal: String, val reply: Hint) : RouteResult
+    data class OfferPractice(
+        val mode: PracticeOfferMode,
+        val relationWord: RelationWord?,
+        val offerHint: Hint,
+    ) : RouteResult
     data class Refuse(val hint: Hint) : RouteResult
     data class Unclear(val hint: Hint) : RouteResult
 }
 
 /**
- * Routes a user's typed (or later spoken) request:
+ * Routes a user's typed or spoken request:
  * 1. Mask digits, phone numbers, emails, UPI handles, and URLs with Spec 01 rules.
- * 2. Local refusal keyword check (Hindi, English, Hinglish) -> instant refusal, zero network.
- * 3. Local bundled flow trigger match (>= 70% token overlap or full phrase) -> JsonFlowSource, zero network.
- * 4. Model intent via [Resilient] chain.
+ * 2. Local secret refusal check (OTP, PIN, password, CVV, agentic) -> instant refusal, zero network.
+ * 3. Local payment refusal -> practice offer (`do_now` vs `learn`), zero network.
+ * 4. Local bundled flow trigger match (>= 70% token overlap or full phrase) -> JsonFlowSource, zero network.
+ * 5. Model intent via [Resilient] chain.
  */
 class IntentRouter(
     private val flows: List<Flow>,
     private val resilient: Resilient,
     private val refusalHint: Hint,
     private val unclearHint: Hint = DEFAULT_UNCLEAR_HINT,
+    private val previousPracticeSendState: Prefs.LessonState = Prefs.LessonState.NONE,
 ) {
+    private val userFlows: List<Flow> = flows.filterNot { it.id.startsWith("practice-") }
+
     suspend fun route(rawText: String): RouteResult {
         val masked = Sanitizer.maskUserText(rawText)
         if (masked.isBlank()) {
             return RouteResult.Unclear(unclearHint)
         }
 
-        // 1. Local refusal check (no network call)
-        if (matchesRefusal(masked)) {
+        // 1. Local secret/agentic refusal check (no network call)
+        if (matchesSecretRefusal(masked)) {
             return RouteResult.Refuse(refusalHint)
         }
 
-        // 2. Local flow match (no network call)
-        val localFlow = matchLocalFlow(masked, flows)
+        // 2. Local payment refusal -> practice offer (no network call)
+        val paymentMode = matchPaymentOfferMode(masked)
+        if (paymentMode != null) {
+            return RouteResult.OfferPractice(
+                mode = paymentMode,
+                relationWord = PracticeCopy.extractRelationWord(masked),
+                offerHint = PracticeCopy.offerHint(paymentMode, previousPracticeSendState),
+            )
+        }
+
+        // 3. Local flow match (no network call)
+        val localFlow = matchLocalFlow(masked, userFlows)
         if (localFlow != null) {
             return RouteResult.StartFlow(localFlow, localMatch = true)
         }
 
-        // 3. Model intent through resilience chain
-        val summaries = flows.map { f ->
+        // 4. Model intent through resilience chain
+        val summaries = userFlows.map { f ->
             FlowSummary(
                 id = f.id,
                 title = BilingualSummary(hi = f.title.hi, en = f.title.en),
@@ -62,7 +88,7 @@ class IntentRouter(
         )
         return when (out.kind) {
             "flow" -> {
-                val matched = flows.firstOrNull { it.id == out.flowId }
+                val matched = userFlows.firstOrNull { it.id == out.flowId }
                 if (matched != null) RouteResult.StartFlow(matched, localMatch = false)
                 else RouteResult.Unclear(unclearHint)
             }
@@ -82,7 +108,15 @@ class IntentRouter(
                     RouteResult.Unclear(unclearHint)
                 }
             }
-            "refuse" -> RouteResult.Refuse(refusalHint)
+            "refuse_payment_offer_practice" -> {
+                val mode = if (out.mode == "learn") PracticeOfferMode.LEARN else PracticeOfferMode.DO_NOW
+                RouteResult.OfferPractice(
+                    mode = mode,
+                    relationWord = PracticeCopy.extractRelationWord(masked),
+                    offerHint = PracticeCopy.offerHint(mode, previousPracticeSendState),
+                )
+            }
+            "refuse", "refuse_secret" -> RouteResult.Refuse(refusalHint)
             else -> RouteResult.Unclear(unclearHint)
         }
     }
@@ -102,20 +136,45 @@ class IntentRouter(
             "है", "हैं", "को", "का", "की", "के", "में", "से", "करो", "करना", "करें",
         )
 
-        // Multi-word or standalone refusal keywords across English, Hindi, and Hinglish.
-        private val REFUSAL_PHRASES = listOf(
+        // Secret / agentic / credential requests (never offered practice).
+        private val SECRET_REFUSAL_PHRASES = listOf(
             "otp", "ओटीपी",
             "upi pin", "atm pin", "mpin", "tpin",
             "पिन", "पासवर्ड", "password", "passcode", "cvv",
             "card number", "कार्ड नंबर", "debit card", "credit card",
-            "paise bhejo", "paisa bhejo", "पैसे भेजो", "पैसा भेजो",
-            "send money", "transfer money", "pay money", "upi pay", "bhugtan", "भुगतान",
+            "upi id", "यूपीआई आईडी",
             "do it for me", "tap for me", "mere liye kar do", "mere badle kar do", "खुद कर दो",
-            "bank balance", "net banking",
+            "bank balance", "net banking", "balance check",
         )
 
-        private val REFUSAL_SINGLE_TOKENS = setOf(
+        private val SECRET_SINGLE_TOKENS = setOf(
             "otp", "ओटीपी", "pin", "पिन", "cvv", "mpin", "tpin", "password", "पासवर्ड", "passcode",
+        )
+
+        // Payment intent phrases (offer safe practice instead of hard dead-end refusal).
+        private val PAYMENT_PHRASES = listOf(
+            "paise bhejo", "paisa bhejo", "paise bhejne", "paisa bhejna",
+            "पैसे भेजो", "पैसा भेजो", "पैसे भेजने", "पैसा भेजना", "पैसे भेज",
+            "send money", "transfer money", "pay money", "receive money",
+            "upi pay", "upi se", "यूपीआई", "भुगतान", "bhugtan",
+            "bill bharna", "bijli ka bill", "बिल भरना", "बिजली का बिल",
+            "payment kaise", "pay kaise", "पेमेंट", "paisa kaise", "paise kaise",
+            "qr se payment", "scan and pay", "gpay", "phonepe", "paytm", "bhim",
+        )
+
+        private val PAYMENT_SINGLE_TOKENS = setOf(
+            "upi", "यूपीआई", "payment", "पेमेंट", "bhugtan", "भुगतान",
+            "pay", "bhejo", "भेजो", "bhejne", "भेजने", "bhejna", "भेजना",
+        )
+
+        private val PAYMENT_MONEY_CONTEXT_TOKENS = setOf(
+            "paisa", "paise", "पैसा", "पैसे", "money", "rupees", "rupaye", "रुपये", "रुपए",
+            "bill", "बिल", "bijli", "बिजली", "qr", "number", "isko", "इसको", "usko", "उसको",
+        )
+
+        private val LEARN_CUES = listOf(
+            "sikhao", "सिखाओ", "सिखाइए", "सिखा", "seekho", "सीखना", "सीखें",
+            "kaise", "कैसे", "how to", "teach", "learn", "practice", "अभ्यास",
         )
 
         fun normalize(text: String): String {
@@ -124,13 +183,34 @@ class IntentRouter(
             return SPACE_REGEX.replace(stripped.trim(), " ")
         }
 
-        fun matchesRefusal(maskedText: String): Boolean {
+        fun matchesSecretRefusal(maskedText: String): Boolean {
             val norm = normalize(maskedText)
             if (norm.isEmpty()) return false
-            if (REFUSAL_PHRASES.any { phrase -> norm.contains(phrase) }) return true
+            if (SECRET_REFUSAL_PHRASES.any { phrase -> norm.contains(phrase) }) return true
             val tokens = norm.split(' ').toSet()
-            return tokens.any { it in REFUSAL_SINGLE_TOKENS }
+            return tokens.any { it in SECRET_SINGLE_TOKENS }
         }
+
+        fun matchPaymentOfferMode(maskedText: String): PracticeOfferMode? {
+            val norm = normalize(maskedText)
+            if (norm.isEmpty()) return null
+            val tokens = norm.split(' ').filter { it.isNotEmpty() }.toSet()
+            val hasDirectPhrase = PAYMENT_PHRASES.any { phrase -> norm.contains(phrase) }
+            val hasPaymentToken = tokens.any { it in PAYMENT_SINGLE_TOKENS }
+            val hasMoneyContext = tokens.any { it in PAYMENT_MONEY_CONTEXT_TOKENS }
+            val isLearn = LEARN_CUES.any { cue -> norm.contains(cue) }
+            // Require either a clear payment phrase, explicit payment noun, or payment-action + money/learn context
+            // (so "paytm" or "teach me how to pay" matches, while "how to send a photo" does not).
+            val isPayment = hasDirectPhrase ||
+                ("upi" in tokens || "यूपीआई" in tokens || "payment" in tokens || "पेमेंट" in tokens || "bhugtan" in tokens || "भुगतान" in tokens) ||
+                (hasPaymentToken && hasMoneyContext) ||
+                ("pay" in tokens && isLearn)
+            if (!isPayment) return null
+            return if (isLearn) PracticeOfferMode.LEARN else PracticeOfferMode.DO_NOW
+        }
+
+        fun matchesRefusal(maskedText: String): Boolean =
+            matchesSecretRefusal(maskedText) || matchPaymentOfferMode(maskedText) != null
 
         /**
          * Matches a bundled flow locally if the normalized user text contains a full trigger phrase,
@@ -147,6 +227,7 @@ class IntentRouter(
             var bestLen = 0
 
             for (flow in flows) {
+                if (flow.id.startsWith("practice-")) continue
                 val allTriggers = flow.triggers.hi + flow.triggers.en
                 for (trigger in allTriggers) {
                     val normTrigger = normalize(trigger)
@@ -164,7 +245,6 @@ class IntentRouter(
 
                     val triggerTokens = normTrigger.split(' ').filter { it.isNotEmpty() }
                     val meaningful = triggerTokens.filter { it !in STOP_WORDS }.ifEmpty { triggerTokens }
-                    // Guard against single generic words falsely triggering a flow
                     if (meaningful.size < 2 && triggerTokens.size < 2) continue
 
                     val matchedCount = meaningful.count { it in inputTokens }

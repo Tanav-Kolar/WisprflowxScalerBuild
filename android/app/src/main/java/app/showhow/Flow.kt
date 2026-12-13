@@ -43,10 +43,17 @@ data class ElementMatcher(
 )
 
 @Serializable
+data class StateEquals(
+    val viewId: String,
+    val desc: String,
+)
+
+@Serializable
 data class ScreenSpec(
     @SerialName("package")
     val packageName: String,
     val anchor: ElementMatcher? = null,
+    val stateEquals: StateEquals? = null,
 )
 
 @Serializable
@@ -55,6 +62,8 @@ data class FlowStep(
     val screen: ScreenSpec,
     val target: ElementMatcher,
     val hint: Hint,
+    val hintSlow: Hint? = null,
+    val wrongTapHint: Hint? = null,
     val notFoundHint: Hint? = null,
     val completeOn: String? = null,
 )
@@ -128,6 +137,23 @@ object Matcher {
     fun findRingTarget(snapshot: ScreenSnapshot, matcher: ElementMatcher): UiElement? {
         val matched = findMatch(snapshot, matcher) ?: return null
         return resolveRingTarget(snapshot, matched)
+    }
+
+    /**
+     * Evaluates `screen.stateEquals` against visible elements (or any matching viewId element)
+     * in [snapshot]. Supports exact `desc` as well as `"amount:nonzero"`.
+     */
+    fun matchesState(snapshot: ScreenSnapshot, stateEquals: StateEquals): Boolean {
+        val el = snapshot.elements.firstOrNull { it.visible && it.viewId == stateEquals.viewId }
+            ?: snapshot.elements.firstOrNull { it.viewId == stateEquals.viewId }
+            ?: return false
+        val actual = el.desc ?: return false
+        if (stateEquals.desc == "amount:nonzero") {
+            if (!actual.startsWith("amount:")) return false
+            val num = actual.removePrefix("amount:").toLongOrNull() ?: return false
+            return num > 0L
+        }
+        return actual == stateEquals.desc
     }
 
     private fun matchesAnyExact(value: String?, candidates: List<String>): Boolean {

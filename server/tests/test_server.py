@@ -583,3 +583,47 @@ def test_intent_suggest_validates_goal_and_reply():
     assert len(scripted.calls) == 2
     assert "Hindi" in scripted.calls[0]["messages"][0]["content"]
 
+
+def test_intent_practice_offer_requires_valid_mode():
+    scripted = FakeOpenAIProvider(
+        [
+            # First response missing mode -> triggers 1-shot repair
+            _chat_completion(
+                json.dumps(
+                    {
+                        "kind": "refuse_payment_offer_practice",
+                        "mode": None,
+                        "flow_id": None,
+                        "goal": None,
+                        "lang": "mixed",
+                        "confidence": 0.9,
+                    }
+                )
+            ),
+            _chat_completion(
+                json.dumps(
+                    {
+                        "kind": "refuse_payment_offer_practice",
+                        "mode": "do_now",
+                        "flow_id": None,
+                        "goal": None,
+                        "lang": "mixed",
+                        "confidence": 0.94,
+                    }
+                )
+            ),
+        ]
+    )
+    client = _make_client({"fake": scripted})
+    resp = client.post(
+        "/v1/intent",
+        json={"masked_text": "send money to my brother", "flows": SAMPLE_FLOWS},
+    )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["result"]["kind"] == "refuse_payment_offer_practice"
+    assert env["result"]["mode"] == "do_now"
+    assert len(scripted.calls) == 2
+
+

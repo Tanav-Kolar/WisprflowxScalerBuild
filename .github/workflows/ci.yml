@@ -15,6 +15,8 @@ jobs:
           java-version: 17
       - name: Boundaries (the app never acts for the user, never uses SYSTEM_ALERT_WINDOW)
         run: "! grep -rn -E 'performAction|dispatchGesture|SYSTEM_ALERT_WINDOW' android/app/src/main"
+      - name: Practice brand boundary (zero real payment brands in res/ or practice/)
+        run: "! grep -rni -E 'google pay|gpay|phonepe|paytm|bhim|npci' android/app/src/main/res android/app/src/main/java/app/showhow/practice"
       - name: Egress choke point (network APIs only allowed inside app/showhow/net/)
         run: "! grep -rn -E 'HttpURLConnection|java\\.net\\.URL\\(|\\bSocket\\b|openConnection' android/app/src/main --exclude-dir=net"
       - name: Privacy (private fixtures, canaries, raw audits, private report, and private text in results are never tracked)

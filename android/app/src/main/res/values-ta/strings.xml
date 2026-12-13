@@ -133,4 +133,8 @@
     <string name="planner_looking">பார்க்கிறேன்…</string>
     <string name="planner_unsure">உறுதியாகத் தெரியவில்லை. மேலும் கீழும் நகர்த்திப் பாருங்கள்.</string>
     <string name="planner_limit">இங்கே மேலும் உதவ முடியவில்லை…</string>
+    <string name="home_practice_badge">பாதுகாப்பான பயிற்சி · உண்மைப் பணம் இல்லை</string>
+    <string name="home_practice_title">பாதுகாப்பான கட்டணப் பயிற்சி</string>
+    <string name="home_practice_body">உங்கள் உண்மையான செயலியைப் பயன்படுத்தும் முன் பாதுகாப்பாக பணம் அனுப்பவும் மோசடியை அறியவும் பழகுங்கள்.</string>
+    <string name="home_practice_btn">பயிற்சியைத் தொடங்கு →</string>
 </resources>

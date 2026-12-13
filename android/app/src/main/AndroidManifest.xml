@@ -52,6 +52,10 @@
             android:name=".SetupActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".practice.PracticePayActivity"
+            android:exported="false" />
+
         <service
             android:name=".ShowhowService"
             android:exported="true"

@@ -1,0 +1,252 @@
+{
+  "id": "practice-send-money",
+  "version": 1,
+  "title": {
+    "hi": "अभ्यास: पैसे भेजें",
+    "en": "Practice: Send money",
+    "mr": "सराव: पैसे पाठवा",
+    "ta": "பயிற்சி: பணம் அனுப்புக",
+    "te": "అభ్యాసం: డబ్బు పంపండి",
+    "kn": "ಅಭ್ಯಾಸ: ಹಣ ಕಳುಹಿಸಿ",
+    "ml": "പരിശീലനം: പണം അയയ്ക്കുക",
+    "bn": "অনুশীলন: টাকা পাঠান",
+    "gu": "અભ્યાસ: પૈસા મોકલો",
+    "pa": "ਅਭਿਆਸ: ਪੈਸੇ ਭੇਜੋ",
+    "or": "ଅଭ୍ୟାସ: ଟଙ୍କା ପଠାନ୍ତୁ"
+  },
+  "triggers": {
+    "hi": ["अभ्यास पेमेंट"],
+    "en": ["practice payment"]
+  },
+  "recordedOn": {
+    "device": "Pixel 9a",
+    "android": "16",
+    "locale": "en-IN"
+  },
+  "steps": [
+    {
+      "id": "pick-payee",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_home_root" }
+      },
+      "target": { "viewId": "app.showhow:id/contact_ramesh" },
+      "hint": {
+        "hi": "यहाँ बहुत सारे बटन हैं — घबराइए मत। नीचे People में चमकते घेरे वाले Ramesh पर दबाइए।",
+        "en": "Lots of icons here — don't worry. Tap Ramesh inside the glowing ring under People."
+      },
+      "hintSlow": {
+        "hi": "नीचे People लिखा है। बाईं ओर, नारंगी गोले में R वाला नाम Ramesh है। उस पर उँगली रखिए।",
+        "en": "Look under People. Top-left orange circle with R is Ramesh. Tap there."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। चमकते घेरे वाले Ramesh पर दबाइए।",
+        "en": "No worries, that is %s. Tap Ramesh inside the glowing ring."
+      }
+    },
+    {
+      "id": "chat-pay",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_chat_root" }
+      },
+      "target": { "viewId": "app.showhow:id/btn_chat_pay" },
+      "hint": {
+        "hi": "अब नीचे बाईं ओर चमकते घेरे वाले Pay बटन पर दबाइए।",
+        "en": "Now tap the glowing Pay button at the bottom-left."
+      },
+      "hintSlow": {
+        "hi": "स्क्रीन के सबसे नीचे बाईं ओर गहरा बटन Pay है, उस पर दबाइए।",
+        "en": "At the very bottom-left there is a solid button that says Pay. Tap it."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। नीचे बाईं ओर Pay बटन दबाइए।",
+        "en": "No worries, that is %s. Tap the glowing Pay button at the bottom-left."
+      }
+    },
+    {
+      "id": "amount-enter",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_amount_root" },
+        "stateEquals": { "viewId": "app.showhow:id/practice_amount_display", "desc": "amount:" }
+      },
+      "target": { "viewId": "app.showhow:id/key_1" },
+      "hint": {
+        "hi": "अभ्यास के लिए 10 या कोई भी रकम लिखिए।",
+        "en": "Type 10 or any amount you want to practice."
+      },
+      "hintSlow": {
+        "hi": "नीचे अंकों वाले बटन हैं। सबसे ऊपर बाईं ओर 1 है, कोई भी रकम लिख सकते हैं।",
+        "en": "Use the number keys below. Top-left is 1 — enter 10 or any amount."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। नीचे के अंकों से कोई रकम लिखिए।",
+        "en": "No worries, that is %s. Enter an amount using the number keypad below."
+      }
+    },
+    {
+      "id": "amount-next",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_amount_root" },
+        "stateEquals": { "viewId": "app.showhow:id/practice_amount_display", "desc": "amount:nonzero" }
+      },
+      "target": { "viewId": "app.showhow:id/btn_amount_next" },
+      "hint": {
+        "hi": "बहुत अच्छे! अब चमकते तीर वाले आगे बटन पर दबाइए।",
+        "en": "Great! Now tap the glowing arrow button to continue."
+      },
+      "hintSlow": {
+        "hi": "रकम के नीचे दाईं ओर आगे बढ़ने का तीर है, उस पर दबाइए।",
+        "en": "Tap the glowing right-arrow button below the amount to continue."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। अब आगे बढ़ने के लिए चमकते तीर वाले बटन पर दबाइए।",
+        "en": "No worries, that is %s. Tap the glowing arrow button to continue."
+      }
+    },
+    {
+      "id": "confirm",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_confirm_root" }
+      },
+      "target": { "viewId": "app.showhow:id/btn_send" },
+      "hint": {
+        "hi": "एक बार नाम और रकम ज़ोर से पढ़िए। सही है? तो नीचे Pay बटन दबाइए।",
+        "en": "Read the name and amount aloud once. Looks right? Tap Pay below."
+      },
+      "hintSlow": {
+        "hi": "ऊपर Ramesh का नाम और रकम लिखी है। ज़ोर से पढ़िए, फिर सबसे नीचे वाला Pay बटन दबाइए।",
+        "en": "Verify Ramesh's name and the amount aloud, then tap the big Pay button at the bottom."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। सबसे नीचे चमकते घेरे वाला Pay बटन दबाइए।",
+        "en": "No worries, that is %s. Tap the glowing Pay button at the bottom."
+      }
+    },
+    {
+      "id": "pin-1",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_pin_root" },
+        "stateEquals": { "viewId": "app.showhow:id/practice_pin_dots", "desc": "pin:0" }
+      },
+      "target": { "viewId": "app.showhow:id/key_1" },
+      "hint": {
+        "hi": "पीले बॉक्स में लिखा अभ्यास PIN डालिए: 1, 2, 3, 4 — पहले 1 दबाइए।",
+        "en": "Enter the practice PIN from the yellow box: 1, 2, 3, 4 — tap 1 first."
+      },
+      "hintSlow": {
+        "hi": "पीले बॉक्स पर 1234 लिखा है। कीपैड में सबसे ऊपर बाईं ओर 1 दबाइए।",
+        "en": "The yellow box says 1234. Tap 1 at the top-left of the keypad."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। अभ्यास PIN 1234 है — पहले 1 दबाइए।",
+        "en": "No worries, that is %s. Practice PIN is 1234 — tap 1 first."
+      }
+    },
+    {
+      "id": "pin-2",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_pin_root" },
+        "stateEquals": { "viewId": "app.showhow:id/practice_pin_dots", "desc": "pin:1" }
+      },
+      "target": { "viewId": "app.showhow:id/key_2" },
+      "hint": {
+        "hi": "अब 2 दबाइए।",
+        "en": "Now tap 2."
+      },
+      "hintSlow": {
+        "hi": "ऊपर की लाइन में बीच वाला बटन 2 दबाइए।",
+        "en": "Tap 2 in the middle of the top row."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। अब 2 दबाइए।",
+        "en": "No worries, that is %s. Now tap 2."
+      }
+    },
+    {
+      "id": "pin-3",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_pin_root" },
+        "stateEquals": { "viewId": "app.showhow:id/practice_pin_dots", "desc": "pin:2" }
+      },
+      "target": { "viewId": "app.showhow:id/key_3" },
+      "hint": {
+        "hi": "अब 3 दबाइए।",
+        "en": "Now tap 3."
+      },
+      "hintSlow": {
+        "hi": "ऊपर की लाइन में दाईं ओर 3 दबाइए।",
+        "en": "Tap 3 on the top-right of the keypad."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। अब 3 दबाइए।",
+        "en": "No worries, that is %s. Now tap 3."
+      }
+    },
+    {
+      "id": "pin-4",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_pin_root" },
+        "stateEquals": { "viewId": "app.showhow:id/practice_pin_dots", "desc": "pin:3" }
+      },
+      "target": { "viewId": "app.showhow:id/key_4" },
+      "hint": {
+        "hi": "अब 4 दबाइए।",
+        "en": "Now tap 4."
+      },
+      "hintSlow": {
+        "hi": "दूसरी लाइन में बाईं ओर 4 दबाइए।",
+        "en": "Tap 4 on the left of the second row."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। अब 4 दबाइए।",
+        "en": "No worries, that is %s. Now tap 4."
+      }
+    },
+    {
+      "id": "pin-submit",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_pin_root" },
+        "stateEquals": { "viewId": "app.showhow:id/practice_pin_dots", "desc": "pin:4" }
+      },
+      "target": { "viewId": "app.showhow:id/key_submit" },
+      "hint": {
+        "hi": "अब दाईं ओर नीचे सही निशान वाला बटन दबाइए।",
+        "en": "Now tap the checkmark button at the bottom-right."
+      },
+      "hintSlow": {
+        "hi": "सबसे नीचे दाईं ओर बैंगनी रंग का सही निशान है, उस पर दबाइए।",
+        "en": "Tap the purple checkmark button at the bottom-right corner."
+      },
+      "wrongTapHint": {
+        "hi": "कोई बात नहीं। यह %s है। नीचे दाईं ओर सही निशान दबाइए।",
+        "en": "No worries, that is %s. Tap the checkmark at the bottom-right."
+      }
+    },
+    {
+      "id": "done",
+      "screen": {
+        "package": "app.showhow",
+        "anchor": { "viewId": "app.showhow:id/practice_success_anchor" }
+      },
+      "target": { "viewId": "app.showhow:id/practice_success_anchor" },
+      "hint": {
+        "hi": "शाबाश! आपने खुद पैसे भेज दिए।",
+        "en": "Well done! You sent the money yourself."
+      },
+      "hintSlow": {
+        "hi": "शाबाश! आपने खुद अभ्यास भुगतान पूरा कर लिया।",
+        "en": "Well done! You completed the practice payment yourself."
+      },
+      "completeOn": "screen"
+    }
+  ]
+}

@@ -46,7 +46,14 @@ interface StepSource {
 }
 
 sealed interface StepDecision {
-    data class Show(val stepId: String, val targetElementId: Int, val hint: Hint, val isLast: Boolean) : StepDecision
+    data class Show(
+        val stepId: String,
+        val targetElementId: Int,
+        val hint: Hint,
+        val isLast: Boolean,
+        val hintSlow: Hint? = null,
+        val wrongTapHint: Hint? = null,
+    ) : StepDecision
     data class NotFound(
         val stepId: String,
         val hint: Hint?,

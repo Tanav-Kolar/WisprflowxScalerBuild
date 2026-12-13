@@ -133,4 +133,8 @@
     <string name="planner_looking">पाहत आहे…</string>
     <string name="planner_unsure">नक्की सांगता येत नाही. कृपया थोडे वर किंवा खाली स्क्रोल करून पहा.</string>
     <string name="planner_limit">येथे पुढे मदत करता येत नाही…</string>
+    <string name="home_practice_badge">सुरक्षित सराव · खरे पैसे नाहीत</string>
+    <string name="home_practice_title">सुरक्षित पेमेंट सराव</string>
+    <string name="home_practice_body">खरे पेमेंट ॲप वापरण्यापूर्वी येथे सुरक्षितपणे पैसे पाठवायला आणि फसवणूक ओळखायला शिका.</string>
+    <string name="home_practice_btn">सराव सुरू करा →</string>
 </resources>

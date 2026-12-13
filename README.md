@@ -48,8 +48,9 @@ adb reverse tcp:8000 tcp:8000
 - System accessibility button / shortcut (using our custom high-contrast yellow/black mic icon, or "hold both volume keys") opens the listening sheet over any app.
 - Volume Down pressed 3 times within 1.2 seconds opens the sheet; the volume still changes normally.
 - A listening sheet over the current app: mic button ("Coming soon"), bundled guided-flow buttons under **"आप क्या करना चाहते हैं?"** (starting with **"अक्षर बड़े करें" / Make text bigger**), and the line "Showhow सिर्फ़ रास्ता दिखाता है — दबाना आपको है". Closing it returns you to the app you were in.
-- Single non-touchable highlight overlay (`TYPE_ACCESSIBILITY_OVERLAY`): a full-screen pass-through pulsing yellow/black ring + bilingual hint card (with automatic goal completion and sheet-based Stop).
-- Stateless re-sync step engine and first offline flow (`flows/settings-text-size.json`), validated against `flows/flow.schema.json`.
+- Single non-touchable highlight overlay (`TYPE_ACCESSIBILITY_OVERLAY`): a full-screen pass-through pulsing Teal/White/Slate ring + single-language hint card (with automatic goal completion and sheet-based Stop).
+- Stateless re-sync step engine and offline flows (`flows/settings-text-size.json`, `flows/practice-send-money.json`, `flows/practice-scam-collect.json`), validated against `flows/flow.schema.json`.
+- Practice Payments sandbox (`Abhyas Pay` inside the APK): turns payment refusals into a spoken practice offer (plus a 1-tap Home card), guides flexible-amount transfers + a Solo Confidence Run + an unspoiled ₹500 scam drill using Live Call Mode (`CallMicLoop` + WisprFlow pill), and closes with a 3-rule Confidence Card while keeping all real UPI/banking apps strictly blocked.
 - On-device screen sanitizer (unit-tested, offline only — no network calls or `INTERNET` permission).
 - Debug builds only: in-memory switches on the main screen to log the screen tree/taps (`SHOWHOW_TREE`, `SHOWHOW_CLICK`) and sanitized payloads (`SHOWHOW_SANITIZED`), plus engine decisions (`SHOWHOW_ENGINE`). All reset to off on restart; release builds log nothing.
 

@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import app.showhow.model.ModelRegistry
 import app.showhow.model.OnDeviceBackend
 import app.showhow.net.Egress
+import app.showhow.practice.PracticePayActivity
 import app.showhow.voice.OnDeviceStt
 import app.showhow.voice.VoiceRegistry
 import kotlinx.coroutines.Dispatchers
@@ -109,7 +110,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        val bundledFlows = FlowAssets.loadAll(this)
+        val bundledFlows = FlowAssets.loadUserFlows(this)
         setContent {
             ShowhowTheme {
                 MainShell(bundledFlows = bundledFlows)
@@ -469,6 +470,67 @@ class MainActivity : ComponentActivity() {
                             text = stringResource(R.string.home_voice_tour_btn, appName),
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
+            // Safe Payment Practice Card (Spec 07 proactive family/elder entry point)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ShowhowColors.CardSurface,
+                border = BorderStroke(1.5.dp, ShowhowColors.IndigoPrimary.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = ShowhowColors.AmberSoft,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_practice_badge),
+                            color = ShowhowColors.AmberWarn,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.home_practice_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = ShowhowColors.DeepSlate,
+                    )
+                    Text(
+                        text = stringResource(R.string.home_practice_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ShowhowColors.MutedSlate,
+                    )
+                    Button(
+                        onClick = {
+                            startActivity(
+                                PracticePayActivity.intent(
+                                    context = this@MainActivity,
+                                    mode = PracticeOfferMode.LEARN,
+                                ),
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ShowhowColors.IndigoPrimary,
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_practice_btn),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
                 }

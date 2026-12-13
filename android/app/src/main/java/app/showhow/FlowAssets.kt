@@ -6,7 +6,6 @@ import android.util.Log
 /** Loads bundled guided flows from Android assets (sourced directly from `/flows`). */
 object FlowAssets {
     private const val TAG = "SHOWHOW_FLOWS"
-    private const val SCHEMA_FILE = "flow.schema.json"
 
     fun loadAll(context: Context): List<Flow> {
         val assetManager = context.assets
@@ -25,4 +24,11 @@ object FlowAssets {
             }
         }
     }
+
+    /** Regular user-facing offline guides (excludes internal practice-* flows). */
+    fun loadUserFlows(context: Context): List<Flow> =
+        loadAll(context).filterNot { it.id.startsWith("practice-") }
+
+    fun loadPracticeFlow(context: Context, id: String): Flow? =
+        loadAll(context).firstOrNull { it.id == id }
 }

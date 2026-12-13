@@ -110,15 +110,26 @@
           "required": ["package"],
           "properties": {
             "package": { "type": "string", "minLength": 1 },
-            "anchor": { "$ref": "#/$defs/matcher" }
+            "anchor": { "$ref": "#/$defs/matcher" },
+            "stateEquals": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["viewId", "desc"],
+              "properties": {
+                "viewId": { "type": "string", "minLength": 1 },
+                "desc": { "type": "string" }
+              }
+            }
           }
         },
         "target": { "$ref": "#/$defs/matcher" },
         "hint": { "$ref": "#/$defs/bilingualText" },
+        "hintSlow": { "$ref": "#/$defs/bilingualText" },
+        "wrongTapHint": { "$ref": "#/$defs/bilingualText" },
         "notFoundHint": { "$ref": "#/$defs/bilingualText" },
         "completeOn": {
           "type": "string",
-          "enum": ["interaction"]
+          "enum": ["interaction", "screen"]
         }
       }
     }

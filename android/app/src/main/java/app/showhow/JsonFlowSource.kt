@@ -23,6 +23,9 @@ class JsonFlowSource(
         // 1. Scan forward (i+1 .. last): user tapped correctly or skipped ahead.
         for (k in (i + 1)..flow.steps.lastIndex) {
             if (!screenMatches(k, i, screen)) continue
+            if (flow.steps[k].completeOn == "screen") {
+                return StepDecision.Done
+            }
             val target = Matcher.findRingTarget(screen, flow.steps[k].target)
             if (target != null) {
                 return showDecision(k, target.id)
@@ -46,6 +49,9 @@ class JsonFlowSource(
 
         // 3. Current step i.
         if (screenMatches(i, i, screen)) {
+            if (currentStep.completeOn == "screen") {
+                return StepDecision.Done
+            }
             val target = Matcher.findRingTarget(screen, currentStep.target)
             if (target != null) {
                 return showDecision(i, target.id)
@@ -55,6 +61,9 @@ class JsonFlowSource(
         // 4. Scan backward (i-1 downTo 0): user pressed Back.
         for (k in (i - 1) downTo 0) {
             if (!screenMatches(k, i, screen)) continue
+            if (flow.steps[k].completeOn == "screen") {
+                return StepDecision.Done
+            }
             val target = Matcher.findRingTarget(screen, flow.steps[k].target)
             if (target != null) {
                 return showDecision(k, target.id)
@@ -147,6 +156,8 @@ class JsonFlowSource(
         }
         val anchor = step.screen.anchor
         if (anchor != null && Matcher.findMatch(screen, anchor) == null) return false
+        val stateEq = step.screen.stateEquals
+        if (stateEq != null && !Matcher.matchesState(screen, stateEq)) return false
         return true
     }
 
@@ -157,6 +168,8 @@ class JsonFlowSource(
             targetElementId = targetElementId,
             hint = step.hint,
             isLast = index == flow.steps.lastIndex,
+            hintSlow = step.hintSlow,
+            wrongTapHint = step.wrongTapHint,
         )
     }
 

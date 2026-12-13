@@ -133,4 +133,8 @@
     <string name="planner_looking">જોઈ રહ્યો છું…</string>
     <string name="planner_unsure">ચોક્કસ ખબર નથી. થોડું ઉપર કે નીચે સ્ક્રોલ કરીને જુઓ.</string>
     <string name="planner_limit">અહીં આગળ મદદ કરી શકાતી નથી…</string>
+    <string name="home_practice_badge">સુરક્ષિત અભ્યાસ · અસલી પૈસા નહીં</string>
+    <string name="home_practice_title">સુરક્ષિત પેમેન્ટ અભ્યાસ</string>
+    <string name="home_practice_body">તમારી અસલી ઍપ વાપરતા પહેલાં અહીં સુરક્ષિત રીતે પૈસા મોકલતા અને છેતરપિંડી ઓળખતા શીખો.</string>
+    <string name="home_practice_btn">અભ્યાસ શરૂ કરો →</string>
 </resources>

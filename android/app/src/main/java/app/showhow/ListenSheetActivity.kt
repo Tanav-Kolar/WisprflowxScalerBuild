@@ -72,8 +72,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.showhow.model.ModelRegistry
+import app.showhow.practice.PracticeCopy
+import app.showhow.practice.PracticePayActivity
 import app.showhow.voice.ConsentReply
 import app.showhow.voice.MidSessionCommand
+import app.showhow.voice.PracticeCommand
 import app.showhow.voice.Recorder
 import app.showhow.voice.SttResult
 import app.showhow.voice.VoiceCommands
@@ -117,7 +120,7 @@ class ListenSheetActivity : ComponentActivity() {
         Prefs.init(this)
         ModelRegistry.init(this)
         micGranted = hasMicPermission()
-        flows = FlowAssets.loadAll(this)
+        flows = FlowAssets.loadUserFlows(this)
         if (SetupActivity.isOnReadyScreen) {
             Toast.makeText(this, getString(R.string.setup_try_it_toast), Toast.LENGTH_SHORT).show()
         }
@@ -168,6 +171,8 @@ class ListenSheetActivity : ComponentActivity() {
         var autoRearmCount by remember { mutableIntStateOf(0) }
         var autoStartedOnce by remember { mutableStateOf(false) }
         var pendingSuggestion by remember { mutableStateOf<RouteResult.Suggest?>(null) }
+        var pendingPracticeOffer by remember { mutableStateOf<RouteResult.OfferPractice?>(null) }
+        var offerMissCount by remember { mutableIntStateOf(0) }
 
         val recorder = remember { Recorder() }
         var voiceJob by remember { mutableStateOf<Job?>(null) }
@@ -233,9 +238,65 @@ class ListenSheetActivity : ComponentActivity() {
             heardText = null
         }
 
+        fun acceptPracticeOffer(offer: RouteResult.OfferPractice) {
+            pendingPracticeOffer = null
+            offerMissCount = 0
+            recorder.requestStop()
+            ShowhowService.stopSpeaking()
+            startActivity(
+                PracticePayActivity.intent(
+                    context = this@ListenSheetActivity,
+                    mode = offer.mode,
+                    relationWord = offer.relationWord,
+                ),
+            )
+            finish()
+        }
+
+        fun declinePracticeOffer() {
+            pendingPracticeOffer = null
+            offerMissCount = 0
+            recorder.requestStop()
+            ShowhowService.speakNow(PracticeCopy.offerDeclinedHint) {
+                runOnUiThread {
+                    if (!isFinishing) finish()
+                }
+            }
+            scope.launch {
+                delay(2_200L)
+                if (!isFinishing) finish()
+            }
+        }
+
         fun routeText(rawInput: String, fromVoice: Boolean) {
             val raw = rawInput.trim()
             if (raw.isEmpty() || isRouting) return
+
+            // If a Practice Payments offer is pending, classify Yes/No on-device with zero model call.
+            val activeOffer = pendingPracticeOffer
+            if (activeOffer != null) {
+                when (VoiceCommands.classifyPractice(raw, questionPending = true, scamDrillPending = false)) {
+                    PracticeCommand.YES -> {
+                        acceptPracticeOffer(activeOffer)
+                        return
+                    }
+                    PracticeCommand.NO, PracticeCommand.STOP -> {
+                        declinePracticeOffer()
+                        return
+                    }
+                    else -> {
+                        if (fromVoice && offerMissCount == 0) {
+                            offerMissCount = 1
+                            scheduleVoiceRearm(PracticeCopy.offerRepromptHint, fallbackDelayMs = 6_000L)
+                        } else {
+                            // Second miss: keep fallback buttons visible on screen.
+                            offerMissCount += 1
+                            ShowhowService.speakNow(PracticeCopy.offerRepromptHint)
+                        }
+                        return
+                    }
+                }
+            }
 
             // If we're waiting for consent on a diagnostic suggestion, check Yes/No locally first.
             val pending = pendingSuggestion
@@ -283,6 +344,10 @@ class ListenSheetActivity : ComponentActivity() {
                     resilient = ModelRegistry.newResilient(),
                     refusalHint = refusalHint,
                     unclearHint = unclearHint,
+                    previousPracticeSendState = Prefs.getPracticeState(
+                        this@ListenSheetActivity,
+                        "practice-send-money",
+                    ),
                 )
                 when (val result = router.route(raw)) {
                     is RouteResult.StartFlow -> {
@@ -317,6 +382,19 @@ class ListenSheetActivity : ComponentActivity() {
                             scheduleVoiceRearm(result.reply, fallbackDelayMs = 8_500L)
                         } else {
                             ShowhowService.speakNow(result.reply)
+                        }
+                    }
+                    is RouteResult.OfferPractice -> {
+                        pendingPracticeOffer = result
+                        offerMissCount = 0
+                        feedbackIsError = false
+                        feedbackBanner = null
+                        isRouting = false
+                        if (fromVoice) {
+                            autoRearmCount = 0
+                            scheduleVoiceRearm(result.offerHint, fallbackDelayMs = 10_500L)
+                        } else {
+                            ShowhowService.speakNow(result.offerHint)
                         }
                     }
                     is RouteResult.Refuse -> {
@@ -362,9 +440,19 @@ class ListenSheetActivity : ComponentActivity() {
                     liveLevel = 0f
                     if (audio == null) {
                         if (!isFinishing && !showMorePanel) {
-                            feedbackIsError = true
-                            feedbackBanner = getString(R.string.sheet_stt_error)
-                            scheduleVoiceRearm(unclearHint)
+                            val activeOffer = pendingPracticeOffer
+                            if (activeOffer != null) {
+                                if (offerMissCount == 0) {
+                                    offerMissCount = 1
+                                    scheduleVoiceRearm(PracticeCopy.offerRepromptHint, fallbackDelayMs = 6_000L)
+                                } else {
+                                    offerMissCount += 1
+                                }
+                            } else {
+                                feedbackIsError = true
+                                feedbackBanner = getString(R.string.sheet_stt_error)
+                                scheduleVoiceRearm(unclearHint)
+                            }
                         }
                         return@launch
                     }
@@ -382,9 +470,19 @@ class ListenSheetActivity : ComponentActivity() {
                             routeText(sttResult.text, fromVoice = true)
                         }
                         is SttResult.Error -> {
-                            feedbackIsError = true
-                            feedbackBanner = getString(R.string.sheet_stt_error)
-                            scheduleVoiceRearm(unclearHint)
+                            val activeOffer = pendingPracticeOffer
+                            if (activeOffer != null) {
+                                if (offerMissCount == 0) {
+                                    offerMissCount = 1
+                                    scheduleVoiceRearm(PracticeCopy.offerRepromptHint, fallbackDelayMs = 6_000L)
+                                } else {
+                                    offerMissCount += 1
+                                }
+                            } else {
+                                feedbackIsError = true
+                                feedbackBanner = getString(R.string.sheet_stt_error)
+                                scheduleVoiceRearm(unclearHint)
+                            }
                         }
                     }
                 }
@@ -446,6 +544,89 @@ class ListenSheetActivity : ComponentActivity() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Practice Payments offer card (spoken + voice-rearmed + >= 56 dp fallback Yes/No buttons)
+                val activeOffer = pendingPracticeOffer
+                AnimatedVisibility(visible = activeOffer != null) {
+                    if (activeOffer != null) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = ShowhowColors.IvoryBg,
+                            border = BorderStroke(1.5.dp, ShowhowColors.TealAccent),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = activeOffer.offerHint.textFor(Prefs.currentLang),
+                                    color = ShowhowColors.DeepSlate,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Button(
+                                        onClick = { acceptPracticeOffer(activeOffer) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ShowhowColors.TealAccent,
+                                            contentColor = Color.White,
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1.2f)
+                                            .heightIn(min = 56.dp),
+                                    ) {
+                                        Text(
+                                            text = Hint(
+                                                hi = "हाँ, अभ्यास करें",
+                                                en = "Yes, practice",
+                                                mr = "हो, सराव करा",
+                                                ta = "ஆம், பயிற்சி",
+                                                te = "అవును, అభ్యాసం",
+                                                kn = "ಹೌದು, ಅಭ್ಯಾಸ",
+                                                ml = "അതെ, പരിശീലിക്കാം",
+                                                bn = "হ্যাঁ, অনুশীলন",
+                                                gu = "હા, અભ્યાસ",
+                                                pa = "ਹਾਂ, ਅਭਿਆਸ",
+                                                or = "ହଁ, ଅଭ୍ୟାସ",
+                                            ).textFor(Prefs.currentLang),
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { declinePracticeOffer() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(0.8f)
+                                            .heightIn(min = 56.dp),
+                                    ) {
+                                        Text(
+                                            text = Hint(
+                                                hi = "अभी नहीं",
+                                                en = "Not now",
+                                                mr = "आता नाही",
+                                                ta = "இப்போது இல்லை",
+                                                te = "ఇప్పుడు కాదు",
+                                                kn = "ಈಗ ಬೇಡ",
+                                                ml = "ഇപ്പോൾ വേണ്ട",
+                                                bn = "এখন নয়",
+                                                gu = "હમણાં નહીં",
+                                                pa = "ਹੁਣ ਨਹੀਂ",
+                                                or = "ଏବେ ନୁହେଁ",
+                                            ).textFor(Prefs.currentLang),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Diagnostic suggestion + consent card (spoken + voice-rearmed + tappable Yes/No)
                 val activeSuggestion = pendingSuggestion
                 AnimatedVisibility(visible = activeSuggestion != null) {

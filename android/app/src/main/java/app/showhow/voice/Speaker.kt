@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.PlaybackParams
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -72,7 +73,7 @@ class AndroidTts(context: Context) : Speaker {
     private val utteranceCounter = AtomicLong(0L)
     private val pendingCallbacks = ConcurrentHashMap<String, () -> Unit>()
     @Volatile
-    private var queuedBeforeReady: Pair<Hint, (() -> Unit)?>? = null
+    private var queuedBeforeReady: Triple<Hint, Float?, (() -> Unit)?>? = null
 
     /** Observable for SetupActivity/MainActivity to display a non-blocking offline voice-pack note if absent. */
     var hindiVoiceAvailable by mutableStateOf(true)
@@ -85,9 +86,9 @@ class AndroidTts(context: Context) : Speaker {
         if (status == TextToSpeech.SUCCESS) {
             configureEngine()
             ready = true
-            queuedBeforeReady?.let { (hint, cb) ->
+            queuedBeforeReady?.let { (hint, rate, cb) ->
                 queuedBeforeReady = null
-                speak(hint, cb)
+                speak(hint, speechRateOverride = rate, onDone = cb)
             }
         }
     }
@@ -127,12 +128,16 @@ class AndroidTts(context: Context) : Speaker {
     }
 
     override fun speak(hint: Hint) {
-        speak(hint, onDone = null)
+        speak(hint, speechRateOverride = null, onDone = null)
     }
 
     fun speak(hint: Hint, onDone: (() -> Unit)?) {
+        speak(hint, speechRateOverride = null, onDone = onDone)
+    }
+
+    fun speak(hint: Hint, speechRateOverride: Float?, onDone: (() -> Unit)?) {
         if (!ready) {
-            queuedBeforeReady = hint to onDone
+            queuedBeforeReady = Triple(hint, speechRateOverride, onDone)
             return
         }
         val lang = Prefs.currentLang
@@ -142,11 +147,11 @@ class AndroidTts(context: Context) : Speaker {
 
         val text = if (available || lang == AppLang.EN) {
             tts.language = if (lang == AppLang.EN) Locale.US else targetLocale
-            tts.setSpeechRate(if (lang == AppLang.EN) ENGLISH_SPEECH_RATE else INDIC_SPEECH_RATE)
+            tts.setSpeechRate(speechRateOverride ?: if (lang == AppLang.EN) ENGLISH_SPEECH_RATE else INDIC_SPEECH_RATE)
             hint.textFor(lang)
         } else {
             tts.language = Locale.US
-            tts.setSpeechRate(ENGLISH_SPEECH_RATE)
+            tts.setSpeechRate(speechRateOverride ?: ENGLISH_SPEECH_RATE)
             hint.en.ifBlank { hint.hi }
         }
 
@@ -209,10 +214,14 @@ class SarvamBulbulSpeaker(
         get() = fallback.hindiVoiceAvailable
 
     override fun speak(hint: Hint) {
-        speak(hint, onDone = null)
+        speak(hint, speechRateOverride = null, onDone = null)
     }
 
     fun speak(hint: Hint, onDone: (() -> Unit)?) {
+        speak(hint, speechRateOverride = null, onDone = onDone)
+    }
+
+    fun speak(hint: Hint, speechRateOverride: Float?, onDone: (() -> Unit)?) {
         val lang = Prefs.currentLang
         val text = hint.textFor(lang).trim()
         if (text.isBlank()) {
@@ -233,9 +242,9 @@ class SarvamBulbulSpeaker(
             } else {
                 null
             }
-            if (wav == null || !playWavInMemory(wav, token)) {
+            if (wav == null || !playWavInMemory(wav, token, speechRateOverride)) {
                 if (generation.get() == token) {
-                    fallback.speak(hint, onDone)
+                    fallback.speak(hint, speechRateOverride = speechRateOverride, onDone = onDone)
                 }
                 return@execute
             }
@@ -269,7 +278,7 @@ class SarvamBulbulSpeaker(
         }
     }
 
-    private fun playWavInMemory(wav: ByteArray, token: Long): Boolean {
+    private fun playWavInMemory(wav: ByteArray, token: Long, speechRateOverride: Float? = null): Boolean {
         val parsed = parsePcmWav(wav) ?: return false
         val channelMask = if (parsed.channels == 1) {
             AudioFormat.CHANNEL_OUT_MONO
@@ -309,6 +318,11 @@ class SarvamBulbulSpeaker(
             }
             activeTrack = track
             speakingFlag.set(true)
+            if (speechRateOverride != null) {
+                runCatching {
+                    track.playbackParams = PlaybackParams().setSpeed(speechRateOverride.coerceIn(0.5f, 1.5f))
+                }
+            }
             track.play()
             var offset = parsed.dataOffset
             val end = (parsed.dataOffset + parsed.dataLength).coerceAtMost(wav.size)

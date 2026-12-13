@@ -51,19 +51,68 @@ class IntentRouterTest {
         val backend = RecordingBackend()
         val router = IntentRouter(listOf(sampleFlow), Resilient({ listOf(backend) }), refusalHint)
 
-        val cases = listOf(
+        val secretCases = listOf(
             "OTP kya daalu",
             "मेरा पिन क्या डालूँ",
             "enter my password please",
-            "paise bhejo rahul@okaxis ko",
             "CVV number batao",
             "do it for me",
+            "enter my bank pin for me",
         )
-        for (input in cases) {
+        for (input in secretCases) {
             val res = router.route(input)
             assertTrue("Expected Refuse for '$input', got $res", res is RouteResult.Refuse)
         }
         assertEquals(0, backend.receivedIntents.size)
+    }
+
+    @Test
+    fun paymentKeywordsOfferPracticeOfflineWithCorrectMode() = runTest {
+        val backend = RecordingBackend()
+        val router = IntentRouter(listOf(sampleFlow), Resilient({ listOf(backend) }), refusalHint)
+
+        val doNowCases = listOf(
+            "भाई को पैसे भेजने हैं",
+            "bijli ka bill bharna hai",
+            "isko 500 bhejo",
+            "paise bhejo rahul@okaxis ko",
+            "pay 200 rupees on gpay",
+        )
+        for (input in doNowCases) {
+            val res = router.route(input)
+            assertTrue("Expected OfferPractice for '$input', got $res", res is RouteResult.OfferPractice)
+            assertEquals(PracticeOfferMode.DO_NOW, (res as RouteResult.OfferPractice).mode)
+        }
+
+        val learnCases = listOf(
+            "UPI kaise use karte hain",
+            "paisa bhejna sikhao",
+            "QR se payment kaise hota hai",
+            "teach me how to pay",
+        )
+        for (input in learnCases) {
+            val res = router.route(input)
+            assertTrue("Expected OfferPractice for '$input', got $res", res is RouteResult.OfferPractice)
+            assertEquals(PracticeOfferMode.LEARN, (res as RouteResult.OfferPractice).mode)
+        }
+
+        assertEquals(0, backend.receivedIntents.size)
+    }
+
+    @Test
+    fun modelRefusePaymentOfferPracticeMapsMode() = runTest {
+        val backend = RecordingBackend(
+            response = IntentOut(
+                kind = "refuse_payment_offer_practice",
+                mode = "learn",
+                lang = "mixed",
+                confidence = 0.91,
+            ),
+        )
+        val router = IntentRouter(listOf(sampleFlow), Resilient({ listOf(backend) }), refusalHint)
+        val res = router.route("guide me on digital wallet")
+        assertTrue("Expected OfferPractice, got $res", res is RouteResult.OfferPractice)
+        assertEquals(PracticeOfferMode.LEARN, (res as RouteResult.OfferPractice).mode)
     }
 
     @Test

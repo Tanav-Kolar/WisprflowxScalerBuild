@@ -22,6 +22,20 @@ object Prefs {
     private const val KEY_ONBOARDING_DONE = "onboarding_completed"
     private const val KEY_SPEAK_HINTS = "speak_hints"
     private const val KEY_LIVE_CALL_MODE = "live_call_mode"
+    private const val KEY_PRACTICE_SEND_STATE = "practice_send_state"
+    private const val KEY_PRACTICE_SCAM_STATE = "practice_scam_state"
+
+    enum class LessonState(val wireValue: String) {
+        NONE("none"),
+        GUIDED("guided"),
+        UNASSISTED("unassisted"),
+        ;
+
+        companion object {
+            fun fromWire(value: String?): LessonState =
+                entries.firstOrNull { it.wireValue == value } ?: NONE
+        }
+    }
 
     /** Compose-observable current language. */
     var currentLang by mutableStateOf(AppLang.EN)
@@ -86,6 +100,31 @@ object Prefs {
         init(context)
         ShowhowService.liveCallMode = enabled
         prefs(context).edit().putBoolean(KEY_LIVE_CALL_MODE, enabled).apply()
+    }
+
+    /**
+     * Reads strictly non-PII practice completion bucket (`none` | `guided` | `unassisted`)
+     * for the given practice lesson ID (Spec 07 / DEC-044). Zero amounts, names, or timestamps.
+     */
+    fun getPracticeState(context: Context, lessonId: String): LessonState {
+        init(context)
+        val key = practiceKey(lessonId) ?: return LessonState.NONE
+        return LessonState.fromWire(prefs(context).getString(key, null))
+    }
+
+    fun setPracticeState(context: Context, lessonId: String, state: LessonState) {
+        init(context)
+        val key = practiceKey(lessonId) ?: return
+        val existing = getPracticeState(context, lessonId)
+        // Preserve unassisted achievement if already earned cleanly.
+        val next = if (existing == LessonState.UNASSISTED && state == LessonState.GUIDED) existing else state
+        prefs(context).edit().putString(key, next.wireValue).apply()
+    }
+
+    private fun practiceKey(lessonId: String): String? = when (lessonId) {
+        "practice-send-money" -> KEY_PRACTICE_SEND_STATE
+        "practice-scam-collect" -> KEY_PRACTICE_SCAM_STATE
+        else -> null
     }
 
     /**

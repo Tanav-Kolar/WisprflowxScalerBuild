@@ -133,4 +133,8 @@
     <string name="planner_looking">നോക്കുന്നു…</string>
     <string name="planner_unsure">ഉറപ്പില്ല. മുകളിലേക്കോ താഴേക്കോ സ്ക്രോൾ ചെയ്തു നോക്കൂ.</string>
     <string name="planner_limit">ഇവിടെ കൂടുതൽ സഹായിക്കാൻ കഴിയുന്നില്ല…</string>
+    <string name="home_practice_badge">സുരക്ഷിത പരിശീലനം · യഥാർത്ഥ പണമില്ല</string>
+    <string name="home_practice_title">സുരക്ഷിത പേയ്‌മെന്റ് പരിശീലനം</string>
+    <string name="home_practice_body">യഥാർത്ഥ ആപ്പ് ഉപയോഗിക്കുന്നതിന് മുമ്പ് സുരക്ഷിതമായി പണം അയയ്ക്കാനും തട്ടിപ്പ് തിരിച്ചറിയാനും പഠിക്കൂ.</string>
+    <string name="home_practice_btn">പരിശീലനം തുടങ്ങുക →</string>
 </resources>
