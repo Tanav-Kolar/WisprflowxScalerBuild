@@ -97,4 +97,57 @@
     <string name="debug_stt_picker" translatable="false">Speech-to-text (STT)</string>
     <string name="debug_stt_server" translatable="false">Server (Sarvam)</string>
     <string name="debug_stt_ondevice" translatable="false">On-device (Android)</string>
+
+    <!-- Main UI, Activity, Voice Tour & Planner fallback strings -->
+    <string name="nav_home">Home</string>
+    <string name="nav_activity">Activity</string>
+    <string name="nav_settings">Settings</string>
+    <string name="home_ready_title">Ready to guide you</string>
+    <string name="home_paused_title">Assistant is paused</string>
+    <string name="home_ready_body">Tap the floating mic icon over any app, or press Volume Down 3× whenever you need help.</string>
+    <string name="home_paused_body">Turn Accessibility back on so %1$s can highlight buttons for you.</string>
+    <string name="home_ask_now">Ask %1$s now</string>
+    <string name="home_voice_tour_btn">🔊 Hear how %1$s works</string>
+    <string name="home_offline_title">Quick Offline Guides</string>
+    <string name="home_offline_subtitle">Works instantly — even without internet</string>
+    <string name="home_offline_meta">%1$d steps · Offline</string>
+    <string name="home_start_btn">Start →</string>
+    <string name="home_last_task_title">Last Guided Task</string>
+    <string name="home_see_all">See all (%1$d)</string>
+    <string name="home_no_tasks">No guided tasks yet in this session. Ask %1$s anything over Settings, WhatsApp, or Play Store.</string>
+    <string name="home_privacy_title">Built for Privacy &amp; Control</string>
+    <string name="home_privacy_body">%1$s only points and speaks — it can never tap, type, or pay for you. Nothing from your screen is saved to disk.</string>
+    <string name="activity_title">Past Actions</string>
+    <string name="activity_subtitle">In-memory for this session only — cleared automatically when %1$s stops.</string>
+    <string name="activity_clear">Clear</string>
+    <string name="activity_empty_title">No past actions yet</string>
+    <string name="activity_empty_body">Every guided session and step hint will appear here so you or your family can review what %1$s helped with.</string>
+    <string name="activity_inspect_btn">Inspect sanitized payloads (%1$s)</string>
+    <string name="activity_steps_meta">%1$s · %2$d step(s) · %3$s</string>
+    <string name="mode_offline">Offline guide</string>
+    <string name="mode_ai">AI guide</string>
+    <string name="outcome_completed">Completed</string>
+    <string name="outcome_active">Active</string>
+    <string name="outcome_blocked">Private app</string>
+    <string name="outcome_ended_early">Ended early</string>
+    <string name="outcome_stopped">Stopped</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_voice_section">Voice &amp; Language</string>
+    <string name="settings_speak_sub">Read every step aloud in %1$s</string>
+    <string name="settings_live_call_sub">Stay on the line for hands-free "repeat" and "stop" (auto-mutes in banking apps)</string>
+    <string name="settings_lang_label">App &amp; Voice Language</string>
+    <string name="settings_change_btn">Change →</string>
+    <string name="settings_perm_section">Permissions &amp; Privacy</string>
+    <string name="tour_badge">Voice Guide · %1$d/%2$d</string>
+    <string name="tour_replay">Replay</string>
+    <string name="tour_next">Next →</string>
+    <string name="tour_done">Done</string>
+    <string name="tour_skip">Close</string>
+    <string name="tour_step_1">Welcome to %1$s. Whenever you need help in any app, tap the floating mic button or press Volume Down three times and simply speak.</string>
+    <string name="tour_step_2">Quick Offline Guides like making text bigger work instantly, even without internet.</string>
+    <string name="tour_step_3">In Activity, you can see every task %1$s guided you through during this session.</string>
+    <string name="tour_step_4">In Settings, you can change your language anytime, turn voice on or off, and check What %1$s sends to see that your screen stays private.</string>
+    <string name="planner_looking">Looking…</string>
+    <string name="planner_unsure">I\'m not sure. Try scrolling up or down.</string>
+    <string name="planner_limit">I can\'t help further here…</string>
 </resources>
