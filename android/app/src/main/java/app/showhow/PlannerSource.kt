@@ -58,6 +58,11 @@ class PlannerSource(
     private var activeSliderInitialPercent: Int? = null
     private var activeSliderInitialText: String? = null
 
+    // Deterministic handoff across Android's sandboxed Photo Picker (which hides its UI from
+    // AccessibilityService while leaving WhatsApp's Attach button visible underneath).
+    private var awaitingMediaSelection = false
+    private var awaitingSendTap = false
+
     private var inFlightSignature: String? = null
     private var inFlightJob: Job? = null
     private var lookingVisibleForSignature: String? = null
@@ -78,6 +83,44 @@ class PlannerSource(
                 clearActiveSliderLocked()
                 cancel()
                 return StepDecision.Done
+            }
+
+            // Deterministic WhatsApp Gallery -> Pick Photo -> Send handoff:
+            // Android's sandboxed Photo Picker leaves WhatsApp's background chat (and Attach button)
+            // visible in the tree. Hold calmly on "Tap the photo you want to send" until the real
+            // Send button appears on the preview screen, then ring Send and complete on tap.
+            if (awaitingMediaSelection) {
+                val isMediaContext = screen.packageName == "com.whatsapp" ||
+                    "media" in screen.packageName.lowercase() ||
+                    "gallery" in screen.packageName.lowercase() ||
+                    "photos" in screen.packageName.lowercase()
+                if (!isMediaContext) {
+                    awaitingMediaSelection = false
+                    awaitingSendTap = false
+                } else {
+                    val sendEl = findVisibleSendButton(screen)
+                    if (sendEl != null) {
+                        awaitingSendTap = true
+                        return StepDecision.Show(
+                            stepId = "planner-send",
+                            targetElementId = sendEl.id,
+                            hint = SEND_PHOTO_HINT,
+                            isLast = true,
+                        )
+                    }
+                    if (awaitingSendTap) {
+                        awaitingMediaSelection = false
+                        awaitingSendTap = false
+                        cancel()
+                        return StepDecision.Done
+                    }
+                    return StepDecision.NotFound(
+                        stepId = "planner-pick-photo",
+                        hint = PICK_PHOTO_HINT,
+                        canScroll = false,
+                        preserveRing = false,
+                    )
+                }
             }
 
             // Advance stepCount and record changed_as_expected once the screen moves on from a shown step.
@@ -169,6 +212,23 @@ class PlannerSource(
 
     override fun onInteraction(session: SessionState, screen: ScreenSnapshot, interaction: UiInteraction): StepDecision? {
         synchronized(lock) {
+            if (awaitingSendTap && isSendInteraction(interaction)) {
+                awaitingMediaSelection = false
+                awaitingSendTap = false
+                cancel()
+                return StepDecision.Done
+            }
+            if (screen.packageName == "com.whatsapp" && isGalleryInteraction(interaction)) {
+                awaitingMediaSelection = true
+                awaitingSendTap = false
+                cancel()
+                return StepDecision.NotFound(
+                    stepId = "planner-pick-photo",
+                    hint = PICK_PHOTO_HINT,
+                    canScroll = false,
+                    preserveRing = false,
+                )
+            }
             val sliderBounds = activeSliderBounds ?: return null
             val simple = interaction.className.substringAfterLast('.').lowercase()
             val isSliderInteraction = "seekbar" in simple || "slider" in simple ||
@@ -181,6 +241,25 @@ class PlannerSource(
             return null
         }
     }
+
+    private fun findVisibleSendButton(screen: ScreenSnapshot): UiElement? =
+        screen.elements.firstOrNull { el ->
+            el.visible && el.clickable && (
+                el.viewId == "com.whatsapp:id/send" ||
+                    el.desc?.trim().equals("Send", ignoreCase = true) ||
+                    el.text?.trim().equals("Send", ignoreCase = true)
+                )
+        }
+
+    private fun isGalleryInteraction(interaction: UiInteraction): Boolean =
+        interaction.viewId == "com.whatsapp:id/pickfiletype_gallery_holder" ||
+            interaction.desc?.trim().equals("Gallery", ignoreCase = true) ||
+            interaction.text?.trim().equals("Gallery", ignoreCase = true)
+
+    private fun isSendInteraction(interaction: UiInteraction): Boolean =
+        interaction.viewId == "com.whatsapp:id/send" ||
+            interaction.desc?.trim().equals("Send", ignoreCase = true) ||
+            interaction.text?.trim().equals("Send", ignoreCase = true)
 
     private fun hasActiveSliderChanged(screen: ScreenSnapshot): Boolean {
         val bounds = activeSliderBounds ?: return false
@@ -317,6 +396,34 @@ class PlannerSource(
         val LIMIT_HINT = Hint(
             hi = "मैं यहाँ मदद नहीं कर पा रहा…",
             en = "I can't help further here…",
+        )
+
+        val PICK_PHOTO_HINT = Hint(
+            hi = "जो फ़ोटो भेजनी है उस पर दबाएँ",
+            en = "Tap the photo you want to send",
+            mr = "पाठवायचा फोटो निवडा",
+            ta = "அனுப்ப வேண்டிய புகைப்படத்தைத் தட்டவும்",
+            te = "పంపాల్సిన ఫోటోపై నొక్కండి",
+            kn = "ಕಳುಹಿಸಬೇಕಾದ ಫೋಟೋವನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ",
+            ml = "അയക്കേണ്ട ഫോട്ടോ ടാപ്പ് ചെയ്യുക",
+            bn = "যে ছবিটি পাঠাতে চান সেটিতে ট্যাপ করুন",
+            gu = "મોકલવાનો ફોટો પસંદ કરો",
+            pa = "ਭੇਜਣ ਵਾਲੀ ਫ਼ੋਟੋ 'ਤੇ ਟੈਪ ਕਰੋ",
+            or = "ପଠାଇବାକୁ ଥିବା ଫଟୋ ଉପରେ ଟ୍ୟାପ୍ କରନ୍ତୁ",
+        )
+
+        val SEND_PHOTO_HINT = Hint(
+            hi = "फ़ोटो भेजने के लिए हरे Send बटन पर दबाएँ",
+            en = "Tap the green Send button to send the photo",
+            mr = "फोटो पाठवण्यासाठी हिरव्या Send बटणावर टॅप करा",
+            ta = "புகைப்படத்தை அனுப்ப பச்சை Send பொத்தானைத் தட்டவும்",
+            te = "ఫోటో పంపడానికి ఆకుపచ్చ Send బటన్ నొక్కండి",
+            kn = "ಫೋಟೋ ಕಳುಹಿಸಲು ಹಸಿರು Send ಬಟನ್ ಟ್ಯಾಪ್ ಮಾಡಿ",
+            ml = "ഫോട്ടോ അയക്കാൻ പച്ച Send ബട്ടൺ ടാപ്പ് ചെയ്യുക",
+            bn = "ছবিটি পাঠাতে সবুজ Send বোতামে ট্যাপ করুন",
+            gu = "ફોટો મોકલવા માટે લીલા Send બટન પર ટૅપ કરો",
+            pa = "ਫ਼ੋਟੋ ਭੇਜਣ ਲਈ ਹਰੇ Send ਬਟਨ 'ਤੇ ਟੈਪ ਕਰੋ",
+            or = "ଫଟୋ ପଠାଇବାକୁ ସବୁଜ Send ବଟନ୍ ଟ୍ୟାପ୍ କରନ୍ତୁ",
         )
 
         fun signatureFor(payloadJson: String, goal: String, stepCount: Int): String {

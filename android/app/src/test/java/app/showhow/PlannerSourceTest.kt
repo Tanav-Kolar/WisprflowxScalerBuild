@@ -357,4 +357,105 @@ class PlannerSourceTest {
         assertEquals(19, second.targetElementId)
         assertEquals(1, backend.calls) // Still served from cache, no extra LLM call
     }
+
+    @Test
+    fun whatsappGalleryHoldsUntilSendAppearsThenCompletesOnSendTap() = runTest {
+        val backend = FakeStepBackend {
+            StepOut(
+                action = "point",
+                n = 1,
+                hint = Hint("अटैच पर दबाएँ", "Tap Attach"),
+                expected = "Attachment sheet opens",
+                confidence = 0.95,
+            )
+        }
+        val source = PlannerSource(
+            goal = "Send a photo on WhatsApp",
+            resilient = Resilient({ listOf(backend) }),
+            scope = this,
+            onDecisionReady = {},
+            refusalHint = refusalHint,
+        )
+        val session = SessionState("p")
+        val chatWithAttach = ScreenSnapshot(
+            packageName = "com.whatsapp",
+            elements = listOf(
+                UiElement(
+                    id = 1,
+                    parentId = null,
+                    className = "android.widget.ImageButton",
+                    viewId = "com.whatsapp:id/input_attach_button",
+                    text = null,
+                    desc = "Attach",
+                    clickable = true,
+                    scrollable = false,
+                    password = false,
+                    visible = true,
+                    bounds = Rect4(700, 2100, 800, 2200),
+                ),
+            ),
+            takenAtMs = 1_000L,
+        )
+
+        // 1. User taps Gallery in WhatsApp
+        val afterGalleryTap = source.onInteraction(
+            session,
+            chatWithAttach,
+            UiInteraction(
+                kind = InteractionKind.CLICK,
+                className = "android.widget.Button",
+                viewId = "com.whatsapp:id/pickfiletype_gallery_holder",
+                text = "Gallery",
+                desc = "Gallery",
+                bounds = Rect4(100, 1400, 300, 1600),
+            ),
+        )
+        assertTrue(afterGalleryTap is StepDecision.NotFound)
+
+        // 2. While Photo Picker is open, background chat Attach button is still visible ->
+        // must NOT ring Attach or call LLM; holds calmly on "Tap the photo you want to send"
+        val whilePicking = source.next(session, chatWithAttach)
+        assertTrue("Expected NotFound hold, got $whilePicking", whilePicking is StepDecision.NotFound)
+        assertEquals(0, backend.calls)
+
+        // 3. User selects photo -> preview screen appears with green Send button -> rings Send!
+        val previewWithSend = ScreenSnapshot(
+            packageName = "com.whatsapp",
+            elements = listOf(
+                UiElement(
+                    id = 42,
+                    parentId = null,
+                    className = "android.widget.ImageButton",
+                    viewId = "com.whatsapp:id/send",
+                    text = null,
+                    desc = "Send",
+                    clickable = true,
+                    scrollable = false,
+                    password = false,
+                    visible = true,
+                    bounds = Rect4(900, 2050, 1040, 2190),
+                ),
+            ),
+            takenAtMs = 2_000L,
+        )
+        val ringSend = source.next(session, previewWithSend) as StepDecision.Show
+        assertEquals(42, ringSend.targetElementId)
+        assertTrue(ringSend.isLast)
+        assertEquals(0, backend.calls)
+
+        // 4. User taps Send -> completes immediately!
+        val done = source.onInteraction(
+            session,
+            previewWithSend,
+            UiInteraction(
+                kind = InteractionKind.CLICK,
+                className = "android.widget.ImageButton",
+                viewId = "com.whatsapp:id/send",
+                text = null,
+                desc = "Send",
+                bounds = Rect4(900, 2050, 1040, 2190),
+            ),
+        )
+        assertEquals(StepDecision.Done, done)
+    }
 }
