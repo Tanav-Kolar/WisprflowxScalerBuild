@@ -1225,7 +1225,7 @@ class ShowhowService : AccessibilityService() {
      * Prefers the topmost TYPE_APPLICATION window for the active app (e.g. WhatsApp's floating
      * Attach popup or bottom sheet), falling back to [rootInActiveWindow].
      */
-    private fun activeAppRootNode(): AccessibilityNodeInfo? {
+    private fun activeAppRootNode(): android.view.accessibility.AccessibilityNodeInfo? {
         val active = rootInActiveWindow
         val activePkg = active?.packageName?.toString()
         if (activePkg == packageName) return active
