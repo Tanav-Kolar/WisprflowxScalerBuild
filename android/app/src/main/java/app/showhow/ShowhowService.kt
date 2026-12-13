@@ -247,6 +247,7 @@ class ShowhowService : AccessibilityService() {
         tts = null
         serviceScope.cancel()
         SendLog.clear()
+        ActionLog.clear()
         setRecording(false)
         instance = null
         isConnected = false
@@ -259,6 +260,7 @@ class ShowhowService : AccessibilityService() {
         tts = null
         serviceScope.cancel()
         SendLog.clear()
+        ActionLog.clear()
         setRecording(false)
         instance = null
         isConnected = false
@@ -274,6 +276,7 @@ class ShowhowService : AccessibilityService() {
         val homePkg = resolveHomePackage()
         engine = StepEngine(flowId = flow.id, source = JsonFlowSource(flow, homePackage = homePkg))
         isSessionActive = true
+        ActionLog.start(title = flow.title.textFor(Prefs.currentLang), mode = ActionMode.OFFLINE_FLOW)
         startCallMicIfAllowed()
         updateCallBar()
         // Wait briefly for ListenSheetActivity.finish() to return focus to the app underneath.
@@ -288,6 +291,9 @@ class ShowhowService : AccessibilityService() {
         val appName = loc.getString(R.string.app_name)
         val refusalText = loc.getString(R.string.refusal_text, appName)
         val refusalHint = Hint(hi = refusalText, en = refusalText)
+        val lookingText = loc.getString(R.string.planner_looking)
+        val unsureText = loc.getString(R.string.planner_unsure)
+        val limitText = loc.getString(R.string.planner_limit)
         val deviceInfo = "${Build.MANUFACTURER} / Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT}"
         val planner = PlannerSource(
             goal = goal,
@@ -295,6 +301,9 @@ class ShowhowService : AccessibilityService() {
             scope = serviceScope,
             onDecisionReady = { mainHandler.post { onScreenSettled() } },
             refusalHint = refusalHint,
+            lookingHint = Hint(hi = lookingText, en = lookingText),
+            unsureHint = Hint(hi = unsureText, en = unsureText),
+            limitHint = Hint(hi = limitText, en = limitText),
             deviceInfo = deviceInfo,
             onContractViolation = { msg ->
                 if (BuildConfig.DEBUG) Log.w(ENGINE_TAG, "CONTRACT_VIOLATION: $msg")
@@ -303,6 +312,7 @@ class ShowhowService : AccessibilityService() {
         activePlanner = planner
         engine = StepEngine(flowId = "planner:$goal", source = planner)
         isSessionActive = true
+        ActionLog.start(title = goal, mode = ActionMode.AI_GUIDE)
         speakDeduper.reset()
         lastSpokenHint = null
         startCallMicIfAllowed()
@@ -318,6 +328,7 @@ class ShowhowService : AccessibilityService() {
         engine = null
         isSessionActive = false
         pausedForBlocked = false
+        ActionLog.finish(ActionOutcome.COMPLETED)
         val loc = Prefs.localizedContext(this)
         val doneText = loc.getString(R.string.overlay_complete)
         val doneHint = Hint(hi = doneText, en = doneText)
@@ -347,6 +358,7 @@ class ShowhowService : AccessibilityService() {
         engine?.stop()
         engine = null
         isSessionActive = false
+        ActionLog.finish(ActionOutcome.STOPPED)
         overlay?.hideAll()
     }
 
@@ -643,6 +655,7 @@ class ShowhowService : AccessibilityService() {
                 val target = snapshot.elementById(decision.targetElementId)
                 if (target != null && isMeaningfullyVisible(target.bounds)) {
                     ov.showRingAndHint(target.bounds, decision.hint)
+                    ActionLog.recordStep(decision.hint.textFor(Prefs.currentLang))
                     speakIfChanged("show:${decision.stepId}", decision.hint)
                 } else {
                     val canScroll = snapshot.elements.any { it.scrollable && it.visible }
@@ -664,22 +677,19 @@ class ShowhowService : AccessibilityService() {
                     // Silent wait (e.g. planner call under 600 ms): keep existing ring/hint untouched.
                     return
                 }
-                val hi: String
-                val en: String
-                if (decision.hint != null) {
-                    hi = decision.hint.hi
-                    en = decision.hint.en
-                } else if (decision.canScroll) {
-                    val pair = scrollHintFor(snapshot, clippedTarget = null)
-                    hi = pair.first
-                    en = pair.second
-                } else {
-                    val msg = loc.getString(R.string.overlay_not_found)
-                    hi = msg
-                    en = msg
+                val hint = when {
+                    decision.hint != null -> decision.hint
+                    decision.canScroll -> {
+                        val (hi, en) = scrollHintFor(snapshot, clippedTarget = null)
+                        Hint(hi = hi, en = en)
+                    }
+                    else -> {
+                        val msg = loc.getString(R.string.overlay_not_found)
+                        Hint(hi = msg, en = msg)
+                    }
                 }
-                ov.showMessage(hi = hi, en = en, preserveRing = decision.preserveRing)
-                speakIfChanged("not_found:${decision.stepId}", Hint(hi = hi, en = en))
+                ov.showMessage(hint, preserveRing = decision.preserveRing)
+                speakIfChanged("not_found:${decision.stepId}", hint)
             }
 
             is StepDecision.Say -> {
@@ -689,6 +699,7 @@ class ShowhowService : AccessibilityService() {
                     activePlanner = null
                     engine = null
                     isSessionActive = false
+                    ActionLog.finish(ActionOutcome.ENDED_EARLY)
                     ov.setCallBarState(CallBarState.HIDDEN, showMuteButton = false)
                 }
                 ov.showSay(decision.hint, autoHide = decision.endsSession)
@@ -710,6 +721,7 @@ class ShowhowService : AccessibilityService() {
             is StepDecision.Blocked -> {
                 val msg = loc.getString(R.string.overlay_blocked, appName)
                 val blockedHint = Hint(hi = msg, en = msg)
+                ActionLog.markBlocked()
                 ov.showMessage(hi = blockedHint.hi, en = blockedHint.en)
                 speakIfChanged("blocked", blockedHint)
             }
