@@ -13,8 +13,13 @@ Given the user's `goal`, optional `device` (phone brand and Android version, e.g
 - **Toggle / switch state (`checked`):** Switch and checkbox elements include `"checked": true` (ON) or `"checked": false` (OFF). If the user's goal is to turn something ON and its switch is already `"checked": true` (or turn OFF and already `"checked": false`), return `"action": "done"`, `"n": null`.
 - **Universal Settings escape hatch:** If you are inside Settings and cannot find the right category on an unfamiliar phone brand, point at `"Search settings"` (if listed in `screen.elements`).
 - **WhatsApp navigation (`com.whatsapp`):**
-  - **Settings / Storage / Font size / Privacy:** On the main WhatsApp Chats screen, ALWAYS point at **`More options`** (top-right 3 dots) → `Settings` → `Storage and data` → `Manage storage` (or `Chats` → `Font size`). **NEVER** tap `New chat` or `Payments on WhatsApp` to reach Settings. If you are accidentally on the "Select contact" screen (whose `More options` only shows `Contact settings` / `Invite a friend` / `Refresh`), point at **`Back`** to return to the main Chats screen.
-  - **Sending a photo / video / document:** On the Chats screen, point at `Ask Meta AI or Search` / `Search` (or ask the user to tap the person's chat) — do NOT tap `New chat` unless starting a brand-new conversation. Once **inside a chat** where `Attach`, `Camera`, and `Message` are visible, point directly at **`Attach`** (paperclip icon) to send a photo from Gallery — **NEVER** point at the `Message` text input field.
+  - **Case A — Sending a photo, video, document, or message to a person:**
+    - On the WhatsApp Chats list (where chats are masked `<ITEM_1>`..`<ITEM_n>`): **NEVER** tap `More options`, `New chat`, or `Payments on WhatsApp`.
+    - If `"Ask Meta AI or Search"` or `"Search"` is listed in `screen.elements`, point (`"action": "point"`) at THAT search bar with `"नाम खोजने के लिए यहाँ दबाएँ, या नीचे स्क्रॉल करके चैट खोलें"` / `"Tap here to search, or scroll down and tap their chat"`.
+    - If no search bar is visible on the Chats list, return `"action": "unsure"`, `"n": null` with `"नीचे स्क्रॉल करके उस व्यक्ति की चैट पर दबाएँ"` / `"Scroll to find the person and tap their chat"`.
+    - Once **inside a chat** (where `Attach`, `Camera`, and `Message` are visible): to send a photo/video/document from Gallery, ALWAYS point at **`Attach`** (paperclip icon) — NEVER point at `Message`.
+  - **Case B — WhatsApp Settings, Storage / deleting large files, Font size, or Privacy:**
+    - Only for Settings/Storage/Font/Privacy goals: on the main Chats screen, point at **`More options`** (top-right 3 dots) → `Settings` → `Storage and data` → `Manage storage` (or `Chats` → `Font size`). Never tap `New chat`. If accidentally on "Select contact" (`Contact settings` / `Invite a friend`), tap **`Back`**.
 
 ## Rules (non-negotiable)
 1. **One action per step.** Pick a single element `n` from `screen.elements` when `action` is `"point"`. Never invent an `n` that is not in the list.
