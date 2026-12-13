@@ -463,7 +463,7 @@ class ListenSheetActivity : ComponentActivity() {
                             ) {
                                 Text(
                                     text = activeSuggestion.reply.textFor(Prefs.currentLang),
-                                    color = ShowhowColors.InkPrimary,
+                                    color = ShowhowColors.DeepSlate,
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Medium,
                                 )

@@ -21,6 +21,7 @@ import app.showhow.sanitizer.Sanitizer
 import app.showhow.sanitizer.SendLog
 import app.showhow.voice.AndroidTts
 import app.showhow.voice.CallMicLoop
+import app.showhow.voice.ConsentReply
 import app.showhow.voice.MidSessionCommand
 import app.showhow.voice.PcmAudio
 import app.showhow.voice.SarvamBulbulSpeaker
@@ -166,6 +167,7 @@ class ShowhowService : AccessibilityService() {
     private var pausedForBlocked = false
     private var pausedForSheet = false
     private var handlingCallUtterance = false
+    private var pendingSuggestedGoal: String? = null
     private var cachedFlows: List<Flow> = emptyList()
 
     private val settleRunnable = Runnable { onScreenSettled() }
@@ -328,6 +330,7 @@ class ShowhowService : AccessibilityService() {
         engine = null
         isSessionActive = false
         pausedForBlocked = false
+        pendingSuggestedGoal = null
         ActionLog.finish(ActionOutcome.COMPLETED)
         val loc = Prefs.localizedContext(this)
         val doneText = loc.getString(R.string.overlay_complete)
@@ -351,6 +354,7 @@ class ShowhowService : AccessibilityService() {
         tts?.stop()
         speakDeduper.reset()
         lastSpokenHint = null
+        pendingSuggestedGoal = null
         pausedForBlocked = false
         isMicMuted = false
         activePlanner?.cancel()
@@ -514,6 +518,27 @@ class ShowhowService : AccessibilityService() {
                     return@post
                 }
                 if (sttResult is SttResult.Ok) {
+                    val pendingGoal = pendingSuggestedGoal
+                    if (pendingGoal != null) {
+                        when (VoiceCommands.classifyConsent(sttResult.text)) {
+                            ConsentReply.YES -> {
+                                pendingSuggestedGoal = null
+                                handlingCallUtterance = false
+                                beginPlannerSession(pendingGoal)
+                                return@post
+                            }
+                            ConsentReply.NO -> {
+                                pendingSuggestedGoal = null
+                                handlingCallUtterance = false
+                                syncCallMicPause()
+                                updateCallBar()
+                                return@post
+                            }
+                            ConsentReply.OTHER -> {
+                                pendingSuggestedGoal = null
+                            }
+                        }
+                    }
                     when (val cmd = VoiceCommands.classify(sttResult.text)) {
                         MidSessionCommand.Stop -> {
                             handlingCallUtterance = false
@@ -564,6 +589,11 @@ class ShowhowService : AccessibilityService() {
             when (result) {
                 is RouteResult.StartFlow -> beginSession(result.flow)
                 is RouteResult.OpenGoal -> beginPlannerSession(result.goal)
+                is RouteResult.Suggest -> {
+                    pendingSuggestedGoal = result.goal
+                    overlay?.showSay(result.reply, autoHide = false)
+                    speakDirect(result.reply)
+                }
                 is RouteResult.Refuse -> {
                     overlay?.showSay(result.hint, autoHide = false)
                     speakDirect(result.hint)
