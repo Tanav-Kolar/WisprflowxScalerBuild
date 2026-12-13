@@ -519,3 +519,26 @@ def test_live_http_fake_server_full_run(tmp_path: Path):
         for h in seen_histories
     )
     assert payload["step_summary"]["fake"]["overall"]["valid_json_rate"] == pytest.approx(1.0)
+
+
+def test_per_task_token_and_inr_cost_breakdown():
+    from showhow_evals.metrics import estimate_cost_inr, summarize_per_task_cost
+
+    # Sarvam: ₹10/1M input + ₹25/1M output -> 5000 in (₹0.05) + 400 out (₹0.01) = ₹0.06
+    assert estimate_cost_inr("sarvam", 5_000, 400) == pytest.approx(0.06)
+    assert estimate_cost_inr("ollama", 5_000, 400) == pytest.approx(0.0)
+
+    steps = [
+        {"case_id": "wa-storage-01", "app": "com.whatsapp", "split": "heldout", "tokens_in": 1800, "tokens_out": 90, "latency_ms": 300},
+        {"case_id": "wa-storage-01", "app": "com.whatsapp", "split": "heldout", "tokens_in": 1600, "tokens_out": 80, "latency_ms": 280},
+        {"case_id": "wa-storage-01", "app": "com.whatsapp", "split": "heldout", "tokens_in": 1600, "tokens_out": 230, "latency_ms": 320},
+    ]
+    tasks = [{"case_id": "wa-storage-01", "app": "com.whatsapp", "split": "heldout", "success": 1.0}]
+    rows = summarize_per_task_cost(steps, tasks, provider="sarvam")
+    assert len(rows) == 1
+    assert rows[0]["turns"] == 3
+    assert rows[0]["tokens_in"] == 5000
+    assert rows[0]["tokens_out"] == 400
+    assert rows[0]["latency_ms"] == 900
+    assert rows[0]["cost_inr"] == pytest.approx(0.06)
+

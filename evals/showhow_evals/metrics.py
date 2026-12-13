@@ -6,6 +6,81 @@ import math
 from typing import Any
 
 
+# Published API pricing in INR per 1,000,000 tokens (USD converted at ₹85/USD).
+# Sarvam-105B: ₹10/1M input, ₹25/1M output (sarvam.ai introductory pricing, excl. GST).
+# Gemini 3.5 Flash-Lite: $0.30/1M input (₹25.50), $2.50/1M output (₹212.50).
+# Ollama (local on-device/laptop): ₹0.00.
+PROVIDER_PRICING_INR_PER_M: dict[str, tuple[float, float]] = {
+    "sarvam": (10.0, 25.0),
+    "gemini": (25.5, 212.5),
+    "openrouter": (25.5, 212.5),
+    "ollama": (0.0, 0.0),
+}
+
+
+def estimate_cost_inr(
+    provider: str | None,
+    tokens_in: float | int | None,
+    tokens_out: float | int | None,
+) -> float | None:
+    """Compute LLM token cost in INR (₹) for a known provider."""
+    if not provider or tokens_in is None or tokens_out is None:
+        return None
+    rates = PROVIDER_PRICING_INR_PER_M.get(provider.lower())
+    if rates is None:
+        return None
+    in_rate, out_rate = rates
+    return (float(tokens_in) * in_rate + float(tokens_out) * out_rate) / 1_000_000.0
+
+
+def summarize_per_task_cost(
+    step_records: list[dict[str, Any]],
+    task_records: list[dict[str, Any]],
+    provider: str | None = None,
+) -> list[dict[str, Any]]:
+    """Aggregate turns, tokens, latency, and INR cost per trajectory (privacy-safe: IDs & numbers only)."""
+    by_case: dict[str, list[dict[str, Any]]] = {}
+    for r in step_records:
+        by_case.setdefault(str(r["case_id"]), []).append(r)
+
+    task_by_case: dict[str, list[dict[str, Any]]] = {}
+    for t in task_records:
+        task_by_case.setdefault(str(t["case_id"]), []).append(t)
+
+    rows: list[dict[str, Any]] = []
+    for case_id in sorted(by_case.keys()):
+        recs = by_case[case_id]
+        t_recs = task_by_case.get(case_id, [])
+        repeats = max(1, len(t_recs))
+        turns = len(recs) / repeats
+        tok_in_vals = [float(r["tokens_in"]) for r in recs if r.get("tokens_in") is not None]
+        tok_out_vals = [float(r["tokens_out"]) for r in recs if r.get("tokens_out") is not None]
+        lat_vals = [float(r["latency_ms"]) for r in recs if r.get("latency_ms") is not None]
+
+        mean_tok_in = (sum(tok_in_vals) / repeats) if tok_in_vals else None
+        mean_tok_out = (sum(tok_out_vals) / repeats) if tok_out_vals else None
+        mean_lat = (sum(lat_vals) / repeats) if lat_vals else None
+        cost_inr = estimate_cost_inr(provider, mean_tok_in, mean_tok_out)
+        success_rate = (
+            sum(float(t["success"]) for t in t_recs) / len(t_recs) if t_recs else None
+        )
+
+        rows.append(
+            {
+                "case_id": case_id,
+                "app": recs[0].get("app", ""),
+                "split": recs[0].get("split", ""),
+                "turns": turns,
+                "success": success_rate,
+                "tokens_in": mean_tok_in,
+                "tokens_out": mean_tok_out,
+                "latency_ms": mean_lat,
+                "cost_inr": cost_inr,
+            }
+        )
+    return rows
+
+
 def score_step(
     pred_action: str | None,
     pred_n: int | None,
@@ -118,6 +193,7 @@ def percentile(values: list[float], p: float) -> float | None:
 def summarize_step_records(
     step_records: list[dict[str, Any]],
     task_records: list[dict[str, Any]],
+    provider: str | None = None,
 ) -> dict[str, Any]:
     """Aggregate step-suite metrics for a single provider/baseline (possibly filtered by split)."""
     n_steps = len(step_records)
@@ -153,6 +229,14 @@ def summarize_step_records(
     latencies = [float(r["latency_ms"]) for r in step_records if r.get("latency_ms") is not None]
     tok_in = [float(r["tokens_in"]) for r in step_records if r.get("tokens_in") is not None]
     tok_out = [float(r["tokens_out"]) for r in step_records if r.get("tokens_out") is not None]
+    total_cost_inr = estimate_cost_inr(
+        provider,
+        sum(tok_in) if tok_in else None,
+        sum(tok_out) if tok_out else None,
+    )
+    mean_cost_per_task_inr = (
+        (total_cost_inr / n_tasks) if (total_cost_inr is not None and n_tasks > 0) else None
+    )
 
     return {
         "steps": n_steps,
@@ -169,6 +253,10 @@ def summarize_step_records(
         "latency_p95_ms": percentile(latencies, 95),
         "mean_tokens_in": (sum(tok_in) / len(tok_in)) if tok_in else None,
         "mean_tokens_out": (sum(tok_out) / len(tok_out)) if tok_out else None,
+        "total_tokens_in": sum(tok_in) if tok_in else None,
+        "total_tokens_out": sum(tok_out) if tok_out else None,
+        "total_cost_inr": total_cost_inr,
+        "mean_cost_per_task_inr": mean_cost_per_task_inr,
     }
 
 

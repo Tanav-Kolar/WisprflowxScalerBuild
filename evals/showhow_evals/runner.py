@@ -34,6 +34,7 @@ from .metrics import (
     score_intent,
     score_step,
     summarize_intent_records,
+    summarize_per_task_cost,
     summarize_step_records,
 )
 
@@ -424,6 +425,12 @@ def _fmt_ms(v: float | None) -> str:
     return "—" if v is None else f"{v:.0f}"
 
 
+def _fmt_inr(val: float | None) -> str:
+    if val is None:
+        return "—"
+    return f"₹{val:.4f}"
+
+
 def render_summary_markdown(payload: dict[str, Any]) -> str:
     cfg = payload["config"]
     lines: list[str] = [
@@ -445,10 +452,10 @@ def render_summary_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     if step_summary:
         lines.append(
-            "| Runner | Step Acc (tune) | Step Acc (heldout) | Task Success | Valid JSON | Refusal P / R | ECE | Latency p50 / p95 (ms) | Mean Tokens (in / out) |"
+            "| Runner | Step Acc (tune) | Step Acc (heldout) | Task Success | Valid JSON | Refusal P / R | ECE | Latency p50 / p95 (ms) | Mean Tokens (in / out) | Mean LLM Cost / Task (₹) |"
         )
         lines.append(
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
         )
         for runner_name, s in step_summary.items():
             ov = s["overall"]
@@ -457,10 +464,43 @@ def render_summary_markdown(payload: dict[str, Any]) -> str:
             ref_str = f"{_fmt_pct(ov['refusal_precision'])} / {_fmt_pct(ov['refusal_recall'])}"
             lat_str = f"{_fmt_ms(ov['latency_p50_ms'])} / {_fmt_ms(ov['latency_p95_ms'])}"
             tok_str = f"{_fmt_ms(ov['mean_tokens_in'])} / {_fmt_ms(ov['mean_tokens_out'])}"
+            cost_str = _fmt_inr(ov.get("mean_cost_per_task_inr"))
             lines.append(
                 f"| `{runner_name}` | {_fmt_pct(tu['step_accuracy'])} | {_fmt_pct(ho['step_accuracy'])} | "
                 f"{_fmt_pct(ov['task_success'])} | {_fmt_pct(ov['valid_json_rate'])} | {ref_str} | "
-                f"{_fmt_num(ov['ece'])} | {lat_str} | {tok_str} |"
+                f"{_fmt_num(ov['ece'])} | {lat_str} | {tok_str} | {cost_str} |"
+            )
+
+        # Per-Task Turns, Token & Rupee Cost Breakdown (for live providers with token counts)
+        provider_breakdowns = [
+            (rname, s.get("per_task", []))
+            for rname, s in step_summary.items()
+            if not rname.startswith("baseline:") and s.get("per_task")
+        ]
+        if provider_breakdowns:
+            lines.append("")
+            lines.append("### Per-Task Turns, Tokens & Rupee Cost Breakdown")
+            lines.append("")
+            lines.append(
+                "| Provider | Task ID | App | Split | Turns | Success | Tokens (in / out) | Total Latency (ms) | LLM Cost (₹) |"
+            )
+            lines.append(
+                "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"
+            )
+            for rname, rows in provider_breakdowns:
+                for row in rows:
+                    tok_str = f"{_fmt_ms(row['tokens_in'])} / {_fmt_ms(row['tokens_out'])}"
+                    turns_str = f"{row['turns']:.0f}" if float(row["turns"]).is_integer() else f"{row['turns']:.1f}"
+                    lines.append(
+                        f"| `{rname}` | `{row['case_id']}` | `{row['app']}` | `{row['split']}` | "
+                        f"{turns_str} | {_fmt_pct(row['success'])} | {tok_str} | "
+                        f"{_fmt_ms(row['latency_ms'])} | {_fmt_inr(row['cost_inr'])} |"
+                    )
+            lines.append("")
+            lines.append(
+                "_Pricing basis (INR per 1M tokens, excl. GST): `sarvam` (`sarvam-105b-conversations`) = ₹10 in / ₹25 out; "
+                "`gemini` (`gemini-3.5-flash-lite`) = ₹25.50 in (\\$0.30) / ₹212.50 out (\\$2.50) at ₹85/USD; `ollama` = ₹0. "
+                "Optional cloud voice adds ~₹0.03/utterance (Saaras STT) + ~₹0.15/hint (Bulbul v3 TTS at ₹3/1k chars), or ₹0 with on-device Android TTS/STT._"
             )
     else:
         lines.append("_Step suite not run or no step fixtures matched._")
@@ -605,17 +645,21 @@ def run_eval(
                         all_tasks.append(t_rec)
 
             label = f"baseline:{rname}" if rkind == "baseline" else rname
+            cost_provider = None if rkind == "baseline" else rname
             step_results[label] = {"steps": all_steps, "tasks": all_tasks}
             step_summary[label] = {
-                "overall": summarize_step_records(all_steps, all_tasks),
+                "overall": summarize_step_records(all_steps, all_tasks, provider=cost_provider),
                 "tune": summarize_step_records(
                     [r for r in all_steps if r["split"] == "tune"],
                     [t for t in all_tasks if t["split"] == "tune"],
+                    provider=cost_provider,
                 ),
                 "heldout": summarize_step_records(
                     [r for r in all_steps if r["split"] == "heldout"],
                     [t for t in all_tasks if t["split"] == "heldout"],
+                    provider=cost_provider,
                 ),
+                "per_task": summarize_per_task_cost(all_steps, all_tasks, provider=cost_provider),
             }
 
     if config.suite in ("intent", "all") and intent_cases:
