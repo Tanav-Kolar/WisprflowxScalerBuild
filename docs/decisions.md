@@ -297,10 +297,10 @@ This document records every major/pivotal decision made across security, privacy
 - **Jury Talking Point:** "By default, our server persists only anonymous latency and token telemetry—zero request or response bodies ever touch disk or stdout; full sanitized traces exist only behind an explicit, gitignored local dev flag."
 - **Implementation Anchor:** `server/app/planner.py` (`_record_call_logs`), `server/docker-compose.yml`, `server/.env.example`, `.gitignore` (`server/logs/`).
 
-## DEC-037 — Session-Scoped Live Call Mode with Barge-In (No Background Wake Words)
+## DEC-037 — Session-Scoped Live Call Mode with Barge-In (No Background Wake Words) *(Floating Call Bar Superseded by DEC-056)*
 - **Date:** 2026-12-11
 - **Category:** User Flow / Privacy & Masking / Accessibility
-- **Decision:** Start voice capture via explicit user tap on the mic (no wake words or background listening when idle). Once a guided session is active and `RECORD_AUDIO` is granted, keep a Boloma-style **Live Call Mode** active with a visible floating call bar (`सुन रहा हूँ…` / `Mute` / `Repeat` / `Stop`), hardware Acoustic Echo Cancellation (`VOICE_COMMUNICATION`), sustained-speech **barge-in** that immediately interrupts TTS, and **automatic mic pause** whenever the user enters a `Blocked` (banking/UPI/password) app. An in-memory main-screen toggle lets users turn Live Call Mode off to revert to strict push-to-talk.
+- **Decision:** Start voice capture via explicit user tap on the mic (no wake words or background listening when idle). Once a guided session is active and `RECORD_AUDIO` is granted, keep a Boloma-style **Live Call Mode** active with a visible floating call bar (`सुन रहा हूँ…` / `Mute` / `Repeat` / `Stop`), hardware Acoustic Echo Cancellation (`VOICE_COMMUNICATION`), sustained-speech **barge-in** that immediately interrupts TTS, and **automatic mic pause** whenever the user enters a `Blocked` (banking/UPI/password) app. An in-memory main-screen toggle lets users turn Live Call Mode off to revert to strict push-to-talk. *(Floating call bar UI removed in DEC-056; Live Call Mode, barge-in, and auto-pause remain active.)*
 - **Why:** First-time smartphone users naturally ask follow-up questions or say "stop" / "repeat" mid-task rather than repeatedly hunting for a sheet button — making guidance feel like a calm phone call with a family member. Scoping the live mic strictly to active sessions with a visible call bar, one-tap mute, and automatic pause on sensitive apps preserves full transparency and privacy (zero background listening).
 - **Jury Talking Point:** "Showhow feels like a live phone call while it guides you—you can interrupt or ask a follow-up mid-step—yet it never listens in the background when idle, shows a live call bar with one-tap mute, and automatically mutes the mic the instant you open a banking or password screen."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/voice/Recorder.kt` (`CallMicLoop`), `android/app/src/main/java/app/showhow/ShowhowService.kt`, `android/app/src/main/java/app/showhow/Overlay.kt` (`CallBarState`).
@@ -408,3 +408,59 @@ This document records every major/pivotal decision made across security, privacy
 - **Why:** Older users should not have to tap twice (shortcut + mic button) or stare at a cluttered form covering the app they need help with. Making Showhow's own entry bar 1-tap auto-listening and visually minimal maximizes voice-first flow while keeping the underlying app visible.
 - **Jury Talking Point:** "Summoning Showhow takes one tap or three volume presses—a minimal WisprFlow-style voice bar floats at the bottom, starts listening immediately with live waveform bars, and stays on the line hands-free until your task is done."
 - **Implementation Anchor:** `android/app/src/main/java/app/showhow/ListenSheetActivity.kt`, `android/app/src/main/java/app/showhow/voice/Recorder.kt`.
+
+## DEC-050 — In-APK Practice Payments Sandbox (`Abhyas Pay`) with Strict `PracticePayActivity` Self-Package Allowlist
+- **Date:** 2026-12-13
+- **Category:** Security / Accessibility / User Flow
+- **Decision:** Embed a safe payment practice sandbox (`PracticePayActivity`, invented brand `"Abhyas Pay"`) inside `app.showhow` with plain Android Views, zero real accounts/money, and a pinned non-scrollable striped amber practice banner. Refine `DEC-013`'s blanket `app.showhow` event filter via `PracticeGuard` so `ShowhowService` processes events and snapshots from `app.showhow` **only** when `PracticePayActivity.isForeground == true` and the snapshot root is a verified `practice_*` layout, keeping `MainActivity`, `ListenSheetActivity`, `SetupActivity`, and `Overlay` ignored and keeping all real UPI/banking apps strictly blocked (`AppLists.BLOCKED_PACKAGES`).
+- **Why:** Elders get stuck at payments—the exact task safe assistants refuse. Running the sandbox inside our own APK eliminates external install friction and lets `StepEngine` highlight real-world UPI UI complexity safely, while `PracticeGuard` preserves self-event loop protection everywhere else.
+- **Jury Talking Point:** "Instead of hitting a dead-end refusal on UPI payments, Showhow opens a zero-stakes flight simulator inside the app—while keeping real Google Pay, PhonePe, and banking apps strictly blocked."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/practice/PracticePayActivity.kt`, `PracticeBridge.kt` (`PracticeGuard`), `ShowhowService.kt`, `AppLists.kt`.
+
+## DEC-051 — Native English Practice UI + Localized Showhow Overlay & High-Contrast Palette
+- **Date:** 2026-12-13
+- **Category:** User Flow / Accessibility / Security
+- **Decision:** Keep Practice Pay's internal UI in realistic English matching real Indian UPI layout density (7-screen flow: Home with search/actions/People/Bills/Manage, Contact Chat Thread, Amount, Bank Account Selector Confirm, Split UPI PIN, Success, Scam Collect Request) using Deep Slate (`#334155`) and Deep Plum (`#5B21B6`) buttons with crisp vector icons (zero emojis) while Showhow's overlay hints, voice guidance, practice banner, and Confidence Card speak in the user's chosen `AppLang` (`DEC-046`). Enforce a CI brand grep banning `"google pay"`, `"gpay"`, `"phonepe"`, `"paytm"`, `"bhim"`, and `"npci"` in `res/` and `practice/`.
+- **Why:** Real Indian UPI apps default to English, so elders must learn to recognize `People`, `Pay`, `Choose account to pay with`, and `Decline` under Showhow's native-language guidance for genuine skill transfer. Avoiding Teal inside Practice Pay ensures `DEC-045`'s Teal (`#14B8A6`) ring pops with high contrast, and banning real brand names/logos ensures Practice Pay can never resemble a phishing clone.
+- **Jury Talking Point:** "Practice Pay mirrors the real English layout density of Indian UPI apps—minus any cloned brand logos—while Showhow talks the elder through it in their own language, guaranteeing real-world skill transfer."
+- **Implementation Anchor:** `android/app/src/main/res/layout/practice_screen_*.xml`, `.github/workflows/ci.yml` (brand grep).
+
+## DEC-052 — Unified Live Call Voice & WisprFlow Pill for Practice (Zero Model Calls Mid-Lesson)
+- **Date:** 2026-12-13
+- **Category:** User Flow / Architecture / Privacy & Masking
+- **Decision:** Reuse Showhow's WisprFlow auto-listening pill (`ListenSheetActivity`) for the `Refusal → Practice Offer` prompt and Live Call Mode (`CallMicLoop` with barge-in + AEC, `DEC-037`) with `ResilientStt` (`saaras:v4` → `OnDeviceStt`, `DEC-040`) and `SarvamBulbulSpeaker` → `AndroidTts` (`DEC-046`) throughout practice sessions, matching lesson commands (`repeat`, `slower` at `0.75x` rate + stronger ring pulse, `stop`, `restart`, contextual `yes`/`no`, scam-drill answers) 100% on-device in `VoiceCommands.classifyPractice` with zero LLM calls during lessons.
+- **Why:** Older users need calm, natural pacing without a rigid 4-second cutoff timer, and unifying on Live Call Mode avoids competing `AudioRecord` loops and delivers instant, offline-capable voice control.
+- **Jury Talking Point:** "During practice, Showhow stays on the line like a patient family member—you can interrupt anytime to say 'समझ नहीं आया' for a slower 0.75× explanation and a stronger highlight pulse, handled completely on-device."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/voice/VoiceCommands.kt`, `Speaker.kt`, `Overlay.kt`, `ListenSheetActivity.kt`, `ShowhowService.kt`.
+
+## DEC-053 — Printed Practice PIN (`1234`), Custom Keypads (No `EditText`), and RAM-Only Digit Clearing
+- **Date:** 2026-12-13
+- **Category:** Security / Privacy & Masking
+- **Decision:** Build all Practice Pay numeric keypads from plain `Button` views (never `EditText`), set `android:importantForAutofill="noExcludeDescendants"` on the root view, print the practice PIN `1234` directly on screen and speak it in the hint, hold entered digits solely in `PracticeKeypadBuffer` in RAM (zeroed in `onDestroy()` and never logged), and keep every payment tap manual with the user's own finger.
+- **Why:** Elders must never be trained to type their real UPI PIN into a non-bank app, and avoiding `EditText` prevents soft keyboards, autofill managers, or clipboard history from capturing practice inputs.
+- **Jury Talking Point:** "We print the fake PIN '1234' right on screen so nobody ever types their real UPI PIN, use custom buttons instead of text fields so autofill never triggers, and wipe digits from RAM on close."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/practice/PracticePayActivity.kt`, `PracticeBridge.kt` (`PracticeKeypadBuffer`).
+
+## DEC-054 — Flexible Amount, Solo Confidence Run Graduation & Unspoiled Scam Drill
+- **Date:** 2026-12-13
+- **Category:** User Flow / Accessibility
+- **Decision:** Allow any positive practice amount (`screen.stateEquals = "amount:nonzero"`) with a Read-Aloud verification prompt on Confirm; offer a **Solo Confidence Run** after guided completion (ring hidden, 6-second hesitation / wrong-tap voice safety net); and present the `practice-scam-collect` ₹500 prize trap **unspoiled** (no initial ring; if the user falls for the trap, show a shame-free `#C2410C` warning and *then* ring `Decline` so their finger builds muscle memory). Accept a spoken `Decline` as the sole voice-driven state change inside Practice Pay (safe because no money or PIN is involved and declining is the protective action).
+- **Why:** Rigid ₹10-only scripts feel like Simon Says, spoiling the scam screen with a ring beforehand turns learning into a rubber stamp, and letting the elder complete a Solo Run proves genuine independence rather than dependency.
+- **Jury Talking Point:** "Instead of spoiling the ₹500 scam test with a highlight ring up front, Showhow lets the user decide—and if they fall for it, a calm shield catches them and coaches their finger to tap Decline."
+- **Implementation Anchor:** `flows/flow.schema.json`, `flows/practice-send-money.json`, `flows/practice-scam-collect.json`, `JsonFlowSource.kt`, `PracticePayActivity.kt`, `ShowhowService.kt`.
+
+## DEC-055 — `refuse_secret` vs `refuse_payment_offer_practice` Split, Relation-Only Handoff & Lesson Buckets in `Prefs`
+- **Date:** 2026-12-13
+- **Category:** Privacy & Masking / Data Storage / Architecture
+- **Decision:** Split `IntentRouter` refusals (and bump `intent.schema.json` to `contractVersion: 2`) into `refuse_secret` (hard stop for OTP/PIN/CVV/agentic requests) and `refuse_payment_offer_practice` (`do_now` vs `learn`), plus `WrongTapFormatter` which redacts third-party labels on non-practice apps. Extract only whitelisted family relation words (`भाई`, `बेटा`, etc., never names) for the 3-rule Confidence Card handoff, and persist only `{practice_send_state, practice_scam_state}` (`none` | `guided` | `unassisted`) in `Prefs.kt` (`DEC-044`) for spoken-only progress recall (no scores, badges, timestamps, or amounts).
+- **Why:** Separating secret requests from payment tasks converts a dead-end refusal into safe teaching without diluting secret protection, while whitelisted relation words and 3-bucket state preserve strict PII minimization.
+- **Jury Talking Point:** "When an elder says 'भाई को पैसे भेजने हैं', Showhow masks any numbers or names first, keeps only the safe relation word 'brother' for the final confidence handoff, and tracks progress strictly as 'guided' or 'unassisted' without storing a single rupee or name."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/IntentRouter.kt`, `PracticeCopy.kt` (`WrongTapFormatter`), `Prefs.kt`, `planner/intent.schema.json`, `server/app/planner.py`.
+
+## DEC-056 — Remove Floating Top Live-Call Bar (`CallBarState`) to Unblock App Search Bars
+- **Date:** 2026-12-13
+- **Category:** Accessibility / User Flow
+- **Decision:** Remove the top-of-screen touchable live-call control pill (`callBarView` / `CallBarState`) from `Overlay.kt` and `ShowhowService.kt`, returning `Overlay` strictly to a single full-screen non-touchable (`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`) `TYPE_ACCESSIBILITY_OVERLAY` window (consistent with `DEC-020`). Keep `CallMicLoop` Live Call Mode active during sessions so users can still say `"repeat"` or `"stop"` hands-free, or use `ListenSheetActivity`'s `⋯` drawer for **Say again** / **Stop**.
+- **Why:** The floating pill at `Gravity.TOP` (`y = 36 dp`) occupied visual space and occluded top-of-screen search bars inside third-party apps (e.g., Settings, YouTube, Play Store, WhatsApp), making them hard to tap.
+- **Jury Talking Point:** "Showhow keeps the top of every app 100% unobstructed—only our non-touchable highlight ring and hint card appear over the screen, while hands-free voice commands ('repeat', 'stop') stay live."
+- **Implementation Anchor:** `android/app/src/main/java/app/showhow/Overlay.kt`, `android/app/src/main/java/app/showhow/ShowhowService.kt`.

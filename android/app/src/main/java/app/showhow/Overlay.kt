@@ -16,69 +16,33 @@ import android.provider.Settings
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
-
-enum class CallBarState {
-    HIDDEN,
-    LISTENING,
-    SPEAKING,
-    THINKING,
-    MUTED,
-    PRIVATE_PAUSED,
-}
 
 /**
  * Accessibility overlay manager drawn strictly via TYPE_ACCESSIBILITY_OVERLAY:
- * 1) Full-screen non-touchable guide canvas (pulsing Teal/White/Slate ring + single-language hint card).
- * 2) Compact touchable live-call control pill (status, mute, repeat, stop) while a session runs.
+ * a single full-screen non-touchable guide canvas (pulsing Teal/White/Slate ring + single-language hint card).
  */
-class Overlay(
-    private val context: Context,
-    private val onStopClicked: (() -> Unit)? = null,
-    private val onRepeatClicked: (() -> Unit)? = null,
-    private val onMuteToggled: (() -> Unit)? = null,
-) {
+class Overlay(private val context: Context) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var guideView: GuideView? = null
-    private var callBarView: LinearLayout? = null
-    private var callStatusText: TextView? = null
-    private var muteButton: TextView? = null
-    private var currentCallState: CallBarState = CallBarState.HIDDEN
 
     private val hideAfterDone = Runnable { hideAll() }
 
-    fun setCallBarState(state: CallBarState, showMuteButton: Boolean) {
-        currentCallState = state
-        if (state == CallBarState.HIDDEN) {
-            removeCallBar()
-            return
-        }
-        ensureCallBar()
-        val loc = Prefs.localizedContext(context)
-        val label = when (state) {
-            CallBarState.LISTENING -> "🟢 ${loc.getString(R.string.call_status_listening)}"
-            CallBarState.SPEAKING -> "🔊 ${loc.getString(R.string.call_status_speaking)}"
-            CallBarState.THINKING -> "⏳ ${loc.getString(R.string.call_status_thinking)}"
-            CallBarState.MUTED -> "🔇 ${loc.getString(R.string.call_status_muted)}"
-            CallBarState.PRIVATE_PAUSED -> "🔒 ${loc.getString(R.string.call_status_private)}"
-            CallBarState.HIDDEN -> ""
-        }
-        callStatusText?.text = label
-        muteButton?.visibility = if (showMuteButton) View.VISIBLE else View.GONE
-        muteButton?.text = if (state == CallBarState.MUTED) "🔇" else "🎤"
-    }
-
-    fun showRingAndHint(bounds: Rect4, hint: Hint) {
+    fun showRingAndHint(bounds: Rect4, hint: Hint, strongPulse: Boolean = false) {
         mainHandler.removeCallbacks(hideAfterDone)
         ensureGuideWindow()
-        guideView?.setState(targetBounds = bounds, text = hint.textFor(Prefs.currentLang))
+        guideView?.setState(targetBounds = bounds, text = hint.textFor(Prefs.currentLang), strongPulse = strongPulse)
+    }
+
+    fun pulseRingStrongly(hint: Hint? = null) {
+        val current = guideView ?: return
+        val bounds = current.currentBounds() ?: return
+        val text = hint?.textFor(Prefs.currentLang) ?: current.currentText()
+        current.setState(targetBounds = bounds, text = text, strongPulse = true)
     }
 
     fun showMessage(hi: String, en: String, preserveRing: Boolean = false) {
@@ -112,101 +76,13 @@ class Overlay(
         mainHandler.postDelayed(hideAfterDone, 3_000L)
     }
 
-    fun hideAll() {
+    fun hideGuide() {
         mainHandler.removeCallbacks(hideAfterDone)
         removeGuideWindow()
-        removeCallBar()
     }
 
-    private fun ensureCallBar() {
-        if (callBarView != null) return
-        val density = context.resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * density).toInt()
-
-        val pill = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(8), dp(6))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F20F172A"))
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(2), Color.parseColor("#14B8A6"))
-            }
-        }
-
-        val status = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, dp(8), 0)
-        }
-        callStatusText = status
-        pill.addView(status)
-
-        fun actionChip(text: String, bgHex: String, fgColor: Int, onClick: () -> Unit): TextView {
-            return TextView(context).apply {
-                this.text = text
-                setTextColor(fgColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                minWidth = dp(40)
-                minHeight = dp(36)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor(bgHex))
-                    cornerRadius = dp(18).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    marginStart = dp(6)
-                }
-                setOnClickListener { onClick() }
-            }
-        }
-
-        val mute = actionChip("🎤", "#1E293B", Color.WHITE) { onMuteToggled?.invoke() }
-        muteButton = mute
-        pill.addView(mute)
-
-        val repeat = actionChip("🔁", "#1E293B", Color.WHITE) { onRepeatClicked?.invoke() }
-        pill.addView(repeat)
-
-        val loc = Prefs.localizedContext(context)
-        val stop = actionChip(
-            "✕ ${loc.getString(R.string.overlay_stop)}",
-            "#14B8A6",
-            Color.parseColor("#0F172A"),
-        ) { onStopClicked?.invoke() }
-        pill.addView(stop)
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(36)
-        }
-        wm.addView(pill, params)
-        callBarView = pill
-    }
-
-    private fun removeCallBar() {
-        val view = callBarView ?: return
-        try {
-            wm.removeViewImmediate(view)
-        } catch (_: IllegalArgumentException) {
-        }
-        callBarView = null
-        callStatusText = null
-        muteButton = null
-        currentCallState = CallBarState.HIDDEN
+    fun hideAll() {
+        hideGuide()
     }
 
     private fun ensureGuideWindow() {
@@ -289,8 +165,10 @@ class Overlay(
 
         private var targetBounds: Rect4? = null
         private var hintText: String = ""
+        private var strongPulseMode: Boolean = false
 
         fun currentBounds(): Rect4? = targetBounds
+        fun currentText(): String = hintText
         private var pulseScale: Float = 1f
         private val windowOrigin = IntArray(2)
         private val ringRect = RectF()
@@ -298,9 +176,13 @@ class Overlay(
 
         private var animator: ValueAnimator? = null
 
-        fun setState(targetBounds: Rect4?, text: String) {
+        fun setState(targetBounds: Rect4?, text: String, strongPulse: Boolean = false) {
             this.targetBounds = targetBounds
             this.hintText = text
+            if (this.strongPulseMode != strongPulse) {
+                this.strongPulseMode = strongPulse
+                stopAnimation()
+            }
             if (targetBounds != null && !targetBounds.isEmpty) {
                 startAnimationIfAllowed()
             } else {
@@ -320,8 +202,10 @@ class Overlay(
                 return
             }
             if (animator?.isRunning == true) return
-            animator = ValueAnimator.ofFloat(1.0f, 1.06f).apply {
-                duration = 1_200L
+            val maxScale = if (strongPulseMode) 1.12f else 1.06f
+            val durationMs = if (strongPulseMode) 700L else 1_200L
+            animator = ValueAnimator.ofFloat(1.0f, maxScale).apply {
+                duration = durationMs
                 repeatMode = ValueAnimator.REVERSE
                 repeatCount = ValueAnimator.INFINITE
                 addUpdateListener {
