@@ -101,9 +101,21 @@ class PlannerSource(
             }
 
             // Deterministic WhatsApp Gallery -> Pick Photo -> Send handoff:
-            // Android's sandboxed Photo Picker leaves WhatsApp's background chat (and Attach button)
-            // visible in the tree. Hold calmly on "Tap the photo you want to send" until the real
-            // Send button appears on the preview screen, then ring Send and complete on tap.
+            // WhatsApp's in-app gallery has 30+ photo tiles that can push send_media_btn past
+            // Sanitizer's element cap while leaving input_attach_button visible behind the sheet.
+            // Inspecting the untruncated ScreenSnapshot handles both states deterministically.
+            val isInAppWhatsappGallery = screen.packageName == "com.whatsapp" && screen.elements.any { el ->
+                el.visible && (
+                    el.viewId == "com.whatsapp:id/gallery_spinner" ||
+                        el.viewId == "com.whatsapp:id/hd_control_btn" ||
+                        el.viewId == "com.whatsapp:id/media_item_view" ||
+                        el.viewId == "com.whatsapp:id/send_media_btn"
+                    )
+            }
+            if (isInAppWhatsappGallery) {
+                awaitingMediaSelection = true
+            }
+
             if (awaitingMediaSelection) {
                 val isMediaContext = screen.packageName == "com.whatsapp" ||
                     "media" in screen.packageName.lowercase() ||
@@ -274,6 +286,7 @@ class PlannerSource(
             val desc = el.desc?.trim().orEmpty()
             val text = el.text?.trim().orEmpty()
             val matchesSend = vid.endsWith(":id/send") ||
+                "send_media_btn" in vid ||
                 "send_btn" in vid ||
                 "media_send" in vid ||
                 desc.equals("Send", ignoreCase = true) ||
@@ -302,6 +315,7 @@ class PlannerSource(
         val desc = interaction.desc?.trim().orEmpty()
         val text = interaction.text?.trim().orEmpty()
         return vid.endsWith(":id/send") ||
+            "send_media_btn" in vid ||
             "send_btn" in vid ||
             "media_send" in vid ||
             desc.equals("Send", ignoreCase = true) ||
