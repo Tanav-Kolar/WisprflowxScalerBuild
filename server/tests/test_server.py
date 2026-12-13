@@ -452,3 +452,64 @@ def test_step_system_prompt_injects_regional_language_override() -> None:
     tamil_prompt = _step_system_prompt(base, "ta-IN")
     assert "Tamil (ta-IN)" in tamil_prompt
     assert "hint.hi" in tamil_prompt
+
+
+def test_stt_falls_back_to_gemini_on_sarvam_402() -> None:
+    sarvam = FakeSttProvider([{"status": 402, "body": {"error": "payment_required"}}])
+    gemini = FakeSttProvider(
+        [
+            {
+                "status": 200,
+                "body": {
+                    "candidates": [
+                        {"content": {"parts": [{"text": "brightness badhao"}]}}
+                    ]
+                },
+            }
+        ]
+    )
+    stt_providers = {
+        "sarvam": SttProviderConfig(
+            name="sarvam",
+            url="http://fake-sarvam.local/speech-to-text",
+            model="saaras:v4",
+            mode="codemix",
+            language_code="unknown",
+            api_key_env=None,
+            timeout_s=2.0,
+        ),
+        "gemini": SttProviderConfig(
+            name="gemini",
+            url="http://fake-gemini.local/generateContent",
+            model="gemini-3.5-flash-lite",
+            mode="gemini_audio",
+            language_code="unknown",
+            api_key_env=None,
+            timeout_s=2.0,
+        ),
+    }
+    fakes = {"sarvam": sarvam, "gemini": gemini}
+    registry = RegistryConfig(
+        default="",
+        fallback=[],
+        providers={},
+        stt=SttRegistryConfig(default="sarvam", fallback=["gemini"], providers=stt_providers),
+    )
+    app = create_app(
+        registry=registry,
+        contract=Contract.load(PLANNER_DIR),
+        stt_client_factory=lambda cfg: fakes[cfg.name].make_client(cfg.timeout_s),
+    )
+    client = TestClient(app)
+    resp = client.post(
+        "/v1/stt",
+        files={"file": ("speech.wav", b"RIFF\x24\x00\x00\x00WAVEfmt ", "audio/wav")},
+        data={"lang_hint": "mr-IN"},
+    )
+    assert resp.status_code == 200
+    env = resp.json()
+    assert env["error"] is None
+    assert env["provider"] == "gemini"
+    assert env["result"] == {"text": "brightness badhao", "lang": "mr-IN"}
+    assert len(sarvam.calls) == 1
+    assert len(gemini.calls) == 1

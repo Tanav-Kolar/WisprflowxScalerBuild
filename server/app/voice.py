@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import logging
 import time
 from typing import Any, Callable
@@ -99,21 +100,47 @@ def run_stt(
         last_model = cfg.model
         p_t0 = time.monotonic()
         try:
-            headers: dict[str, str] = {}
             api_key = cfg.api_key()
-            if api_key:
-                headers["api-subscription-key"] = api_key
-
-            data = {
-                "model": cfg.model,
-                "mode": cfg.mode,
-                "language_code": (lang_hint or "").strip() or cfg.language_code,
-            }
-            files = {
-                "file": (filename or "speech.wav", audio_bytes, "audio/wav"),
-            }
+            effective_lang = (lang_hint or "").strip() or cfg.language_code
             with factory(cfg) as client:
-                resp = client.post(cfg.url, headers=headers, data=data, files=files)
+                if cfg.mode == "gemini_audio":
+                    headers = {"Content-Type": "application/json"}
+                    if api_key:
+                        headers["x-goog-api-key"] = api_key
+                    prompt = (
+                        "Transcribe the spoken audio verbatim. "
+                        "Return ONLY the plain transcript text with no quotes or explanation. "
+                        f"Language hint: {effective_lang}."
+                    )
+                    body = {
+                        "contents": [
+                            {
+                                "parts": [
+                                    {"text": prompt},
+                                    {
+                                        "inline_data": {
+                                            "mime_type": "audio/wav",
+                                            "data": base64.b64encode(audio_bytes).decode("ascii"),
+                                        }
+                                    },
+                                ]
+                            }
+                        ]
+                    }
+                    resp = client.post(cfg.url, headers=headers, json=body)
+                else:
+                    headers = {}
+                    if api_key:
+                        headers["api-subscription-key"] = api_key
+                    data = {
+                        "model": cfg.model,
+                        "mode": cfg.mode,
+                        "language_code": effective_lang,
+                    }
+                    files = {
+                        "file": (filename or "speech.wav", audio_bytes, "audio/wav"),
+                    }
+                    resp = client.post(cfg.url, headers=headers, data=data, files=files)
 
             latency_ms = int((time.monotonic() - p_t0) * 1000)
             if resp.status_code < 200 or resp.status_code >= 300:
@@ -130,8 +157,14 @@ def run_stt(
                 continue
 
             payload = resp.json()
-            transcript = str(payload.get("transcript", "")).strip()
-            detected_lang = str(payload.get("language_code") or payload.get("lang") or "unknown")
+            if cfg.mode == "gemini_audio":
+                candidates = payload.get("candidates") or []
+                parts = (candidates[0].get("content", {}).get("parts", []) if candidates else [])
+                transcript = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+                detected_lang = effective_lang
+            else:
+                transcript = str(payload.get("transcript", "")).strip()
+                detected_lang = str(payload.get("language_code") or payload.get("lang") or "unknown")
             logger.info(
                 "endpoint=/v1/stt provider=%s model=%s bytes=%d text_len=%d valid=true latency_ms=%d",
                 cfg.name,

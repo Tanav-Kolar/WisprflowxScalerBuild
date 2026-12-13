@@ -45,7 +45,7 @@ timeout_s = 8.0
 # with saaras:v4, mode="codemix", language_code="unknown" for Hindi/English mixing.
 [stt]
 default = "sarvam"
-fallback = []
+fallback = ["gemini"]
 
 [stt.sarvam]
 name = "sarvam"
@@ -54,6 +54,15 @@ model = "saaras:v4"
 mode = "codemix"
 language_code = "unknown"
 api_key_env = "SARVAM_API_KEY"
+timeout_s = 8.0
+
+[stt.gemini]
+name = "gemini"
+url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+model = "gemini-3.5-flash-lite"
+mode = "gemini_audio"
+language_code = "unknown"
+api_key_env = "GEMINI_API_KEY"
 timeout_s = 8.0
 
 # Text-to-speech providers (Spec 06 — Sarvam Bulbul across all 11 Indian languages).
