@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Archived Hackathon Repository:** This repository holds the original hackathon build of Showhow and is now archived. Active open-source development, releases, and issue tracking have moved to **[Tanav-Kolar/showhow](https://github.com/Tanav-Kolar/showhow)**.
+
 # Showhow
 
 Showhow is an Android app that helps older and first-time smartphone users in India use their own phone. You ask for help by voice, and Showhow highlights what to tap in whatever app you are using. It never taps for you: it only shows the way, and the tapping is always yours.
